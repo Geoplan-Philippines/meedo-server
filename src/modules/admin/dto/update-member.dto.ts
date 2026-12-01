@@ -1,14 +1,17 @@
+import { Transform } from 'class-transformer';
 import {
   IsEmail,
-  IsIn,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
-import type { OnboardMemberRole } from './onboard-member.dto';
+import { trimString } from './member-field.transforms';
+import { MEMBER_CODE_MAX_LENGTH } from './onboard-member.dto';
 
 export class UpdateMemberDTO {
   @IsOptional()
@@ -21,14 +24,17 @@ export class UpdateMemberDTO {
   @IsEmail()
   email?: string;
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(50)
-  employeeCode?: string | null;
+  /** Leave it out to keep the current code. It can be changed but never cleared. */
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(trimString)
+  @IsString({ message: 'Employee code is required' })
+  @IsNotEmpty({ message: 'Employee code is required' })
+  @MaxLength(MEMBER_CODE_MAX_LENGTH)
+  employeeCode?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(50)
+  @MaxLength(MEMBER_CODE_MAX_LENGTH)
   biometricsId?: string | null;
 
   @IsOptional()

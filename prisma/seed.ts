@@ -9,41 +9,46 @@ import {
   TimesheetWorkType,
 } from '@prisma/client';
 import { hashPassword } from 'better-auth/crypto';
-import { createHash } from 'node:crypto';
 
 import { SYSTEM_STATUSES } from '../src/common/constants/statuses.constants';
 import { auth } from '../src/core/auth/auth';
 import { prisma } from '../src/core/database/prisma.client';
+import { legacyStableId, stableId } from './seed-id';
 import { assertSafeSeedTarget } from './seed-target';
 
 const ORG_NAME = 'Geoplan Philippines Inc.';
 const ORG_SLUG = 'geoplan-philippines-inc';
 const DEFAULT_MEMBER_PASSWORD = 'default123';
-const DEMO_ID_NAMESPACE = 'meedo-production-demo-seed';
 const WORKDAY_COUNT = 10;
 
 const TEAM_SEEDS = [
   {
     name: 'System Developer',
     legacyName: 'IT / System Developer',
-    projectName: 'Meedo Platform Improvements',
   },
   {
     name: 'Business Development',
     legacyName: 'Business Development Group',
-    projectName: 'Partner Growth Program',
   },
   {
     name: 'Sales',
-    projectName: 'Sales Pipeline Enablement',
   },
   {
     name: 'Marketing',
-    projectName: 'Product Awareness Campaign',
   },
 ] as const;
 
 type TeamName = (typeof TEAM_SEEDS)[number]['name'];
+
+const TICKET_CATEGORY_SEEDS = [
+  { name: 'Incident', description: 'Unexpected interruptions or degraded services that need to be restored.' },
+  { name: 'Service Request', description: 'Standard requests for access, information, or an existing service.' },
+  { name: 'Change Request', description: 'Planned changes to a system, service, or configuration.' },
+  { name: 'Software & Applications', description: 'Issues and requests involving business software or applications.' },
+  { name: 'Hardware & Devices', description: 'Issues and requests involving computers, peripherals, or mobile devices.' },
+] as const;
+
+type TicketCategoryName = (typeof TICKET_CATEGORY_SEEDS)[number]['name'];
 
 interface UserSeed {
   name: string;
@@ -154,32 +159,27 @@ interface TicketSeed {
   ticketNumber: number;
   title: string;
   teamName: TeamName;
+  categoryName: TicketCategoryName;
   statusName: 'Done' | 'Todo' | 'In Progress' | 'In Review';
   priority: TicketPriority;
 }
 
 const TICKET_SEEDS: TicketSeed[] = [
-  { ticketNumber: 910001, title: 'Implement attendance report filters', teamName: 'System Developer', statusName: 'Done', priority: TicketPriority.HIGH },
-  { ticketNumber: 910002, title: 'Complete timesheet-ticket linking', teamName: 'System Developer', statusName: 'Done', priority: TicketPriority.HIGH },
-  { ticketNumber: 910003, title: 'Prepare partner demo proposal', teamName: 'Business Development', statusName: 'Done', priority: TicketPriority.MEDIUM },
-  { ticketNumber: 910004, title: 'Close Q4 demo opportunity', teamName: 'Sales', statusName: 'Done', priority: TicketPriority.HIGH },
-  { ticketNumber: 910005, title: 'Publish product awareness campaign', teamName: 'Marketing', statusName: 'Done', priority: TicketPriority.MEDIUM },
-  { ticketNumber: 910101, title: 'Add dashboard CSV export', teamName: 'System Developer', statusName: 'Todo', priority: TicketPriority.MEDIUM },
-  { ticketNumber: 910102, title: 'Review mobile attendance experience', teamName: 'System Developer', statusName: 'In Progress', priority: TicketPriority.HIGH },
-  { ticketNumber: 910103, title: 'Improve ticket notification copy', teamName: 'System Developer', statusName: 'In Review', priority: TicketPriority.LOW },
-  { ticketNumber: 910104, title: 'Schedule partner discovery workshop', teamName: 'Business Development', statusName: 'Todo', priority: TicketPriority.MEDIUM },
-  { ticketNumber: 910105, title: 'Follow up with high-value leads', teamName: 'Sales', statusName: 'In Progress', priority: TicketPriority.URGENT },
+  { ticketNumber: 910001, title: 'Implement attendance report filters', teamName: 'System Developer', categoryName: 'Change Request', statusName: 'Done', priority: TicketPriority.HIGH },
+  { ticketNumber: 910002, title: 'Complete timesheet-ticket linking', teamName: 'System Developer', categoryName: 'Software & Applications', statusName: 'Done', priority: TicketPriority.HIGH },
+  { ticketNumber: 910003, title: 'Prepare partner demo proposal', teamName: 'Business Development', categoryName: 'Service Request', statusName: 'Done', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910004, title: 'Replace sales demo tablet', teamName: 'Sales', categoryName: 'Hardware & Devices', statusName: 'Done', priority: TicketPriority.HIGH },
+  { ticketNumber: 910005, title: 'Publish product awareness campaign', teamName: 'Marketing', categoryName: 'Service Request', statusName: 'Done', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910101, title: 'Add dashboard CSV export', teamName: 'System Developer', categoryName: 'Change Request', statusName: 'Todo', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910102, title: 'Investigate mobile attendance login failures', teamName: 'System Developer', categoryName: 'Incident', statusName: 'In Progress', priority: TicketPriority.HIGH },
+  { ticketNumber: 910103, title: 'Improve ticket notification copy', teamName: 'System Developer', categoryName: 'Software & Applications', statusName: 'In Review', priority: TicketPriority.LOW },
+  { ticketNumber: 910104, title: 'Schedule partner discovery workshop', teamName: 'Business Development', categoryName: 'Service Request', statusName: 'Todo', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910105, title: 'Follow up with high-value leads', teamName: 'Sales', categoryName: 'Service Request', statusName: 'In Progress', priority: TicketPriority.URGENT },
 ];
 
 interface SeededTicket {
   id: string;
   title: string;
-  projectId: string;
-}
-
-function stableId(key: string): string {
-  const hex = createHash('sha256').update(`${DEMO_ID_NAMESPACE}:${key}`).digest('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 function dateOnly(date: Date): string {
@@ -244,6 +244,11 @@ async function seedOrgUser(organizationId: string, seed: UserSeed): Promise<Seed
   });
 
   const password = await hashPassword(seed.password);
+  const accountKey = `account:${seed.email}`;
+  await prisma.account.updateMany({
+    where: { id: legacyStableId(accountKey), userId: user.id, providerId: 'credential' },
+    data: { id: stableId(accountKey) },
+  });
   const credentials = await prisma.account.updateMany({
     where: { userId: user.id, providerId: 'credential' },
     data: { password },
@@ -251,7 +256,7 @@ async function seedOrgUser(organizationId: string, seed: UserSeed): Promise<Seed
   if (credentials.count === 0) {
     await prisma.account.create({
       data: {
-        id: stableId(`account:${seed.email}`),
+        id: stableId(accountKey),
         accountId: user.id,
         providerId: 'credential',
         password,
@@ -295,7 +300,7 @@ async function seedTeams(organizationId: string): Promise<Map<TeamName, string>>
 
 async function seedStatusesAndCategories(organizationId: string): Promise<{
   statusIds: Map<string, string>;
-  categoryIds: Map<TeamName, string>;
+  categoryIds: Map<TicketCategoryName, string>;
 }> {
   const statusIds = new Map<string, string>();
   for (const status of SYSTEM_STATUSES) {
@@ -307,14 +312,14 @@ async function seedStatusesAndCategories(organizationId: string): Promise<{
     statusIds.set(record.name, record.id);
   }
 
-  const categoryIds = new Map<TeamName, string>();
-  for (const seed of TEAM_SEEDS) {
+  const categoryIds = new Map<TicketCategoryName, string>();
+  for (const seed of TICKET_CATEGORY_SEEDS) {
     const category = await prisma.ticketCategory.upsert({
       where: { organizationId_name: { organizationId, name: seed.name } },
-      update: { description: `${seed.name} demo tickets` },
+      update: { description: seed.description },
       create: {
         name: seed.name,
-        description: `${seed.name} demo tickets`,
+        description: seed.description,
         organizationId,
       },
     });
@@ -322,6 +327,21 @@ async function seedStatusesAndCategories(organizationId: string): Promise<{
   }
 
   return { statusIds, categoryIds };
+}
+
+/** Remove the old team-as-category demo rows once no tickets depend on them.
+ *  Referenced rows are preserved so rerunning the seed never unclassifies user data. */
+async function cleanupLegacyTeamCategories(organizationId: string): Promise<void> {
+  await prisma.ticketCategory.deleteMany({
+    where: {
+      organizationId,
+      tickets: { none: {} },
+      OR: TEAM_SEEDS.map((seed) => ({
+        name: seed.name,
+        description: `${seed.name} demo tickets`,
+      })),
+    },
+  });
 }
 
 async function seedWorkSchedule(
@@ -430,78 +450,52 @@ async function seedWorkSchedule(
   }
 }
 
-async function seedProjects(
-  organizationId: string,
-  teamMembers: Map<TeamName, SeededUser[]>,
-): Promise<Map<TeamName, string>> {
-  let client = await prisma.client.findFirst({
-    where: { organizationId, apptivoId: null, displayName: 'Geoplan Demo Operations' },
+/** Remove only the old internal demo client/projects. Apptivo-backed records have
+ *  a source ID and are never matched. Dependent demo work stays available but
+ *  becomes unassigned, which is supported by both tickets and timesheets. */
+async function cleanupSeededProjects(organizationId: string): Promise<void> {
+  const projects = await prisma.project.findMany({
+    where: {
+      organizationId,
+      apptivoId: null,
+      displayName: { in: [
+        'Meedo Platform Improvements',
+        'Partner Growth Program',
+        'Sales Pipeline Enablement',
+        'Product Awareness Campaign',
+      ] },
+      client: { is: { apptivoId: null, displayName: 'Geoplan Demo Operations' } },
+    },
+    select: { id: true },
   });
-  if (!client) {
-    client = await prisma.client.create({
-      data: {
-        id: stableId('client:geoplan-demo-operations'),
-        organizationId,
-        displayName: 'Geoplan Demo Operations',
-        apptivoId: null,
-        customerName: null,
-      },
+  const projectIds = projects.map((project) => project.id);
+  if (projectIds.length) {
+    await prisma.timesheetEntry.updateMany({
+      where: { organizationId, projectId: { in: projectIds } },
+      data: { projectId: null, projectDescription: null },
     });
-  }
-
-  const projectIds = new Map<TeamName, string>();
-  for (const seed of TEAM_SEEDS) {
-    let project = await prisma.project.findFirst({
-      where: {
-        organizationId,
-        apptivoId: null,
-        displayName: seed.projectName,
-        clientId: client.id,
-      },
+    await prisma.tickets.updateMany({
+      where: { organizationId, projectId: { in: projectIds } },
+      data: { projectId: null },
     });
-    const projectData = {
-      displayName: seed.projectName,
-      status: 'Open',
-      total: 0,
-      isArchived: false,
-      isClosed: false,
-      clientId: client.id,
-    };
-    if (project) {
-      project = await prisma.project.update({ where: { id: project.id }, data: projectData });
-    } else {
-      project = await prisma.project.create({
-        data: {
-          id: stableId(`project:${seed.name}`),
-          organizationId,
-          apptivoId: null,
-          workOrderNumber: null,
-          customerName: null,
-          ...projectData,
-        },
-      });
-    }
-    projectIds.set(seed.name, project.id);
-
-    for (const member of teamMembers.get(seed.name) ?? []) {
-      await prisma.projectMember.upsert({
-        where: { projectId_userId: { projectId: project.id, userId: member.id } },
-        update: { organizationId },
-        create: { projectId: project.id, userId: member.id, organizationId },
-      });
-    }
+    await prisma.project.deleteMany({ where: { id: { in: projectIds }, organizationId } });
   }
-
-  return projectIds;
+  await prisma.client.deleteMany({
+    where: {
+      organizationId,
+      apptivoId: null,
+      displayName: 'Geoplan Demo Operations',
+      projects: { none: {} },
+    },
+  });
 }
 
 async function seedTickets(params: {
   organizationId: string;
   admin: SeededUser;
   teamIds: Map<TeamName, string>;
-  categoryIds: Map<TeamName, string>;
+  categoryIds: Map<TicketCategoryName, string>;
   statusIds: Map<string, string>;
-  projectIds: Map<TeamName, string>;
   teamMembers: Map<TeamName, SeededUser[]>;
   workDates: string[];
 }): Promise<Map<TeamName, { completed: SeededTicket[]; open: SeededTicket[] }>> {
@@ -511,7 +505,6 @@ async function seedTickets(params: {
     teamIds,
     categoryIds,
     statusIds,
-    projectIds,
     teamMembers,
     workDates,
   } = params;
@@ -535,8 +528,8 @@ async function seedTickets(params: {
       priority: seed.priority,
       isArchived: false,
       teamId: teamIds.get(seed.teamName)!,
-      projectId: projectIds.get(seed.teamName)!,
-      categoryId: categoryIds.get(seed.teamName)!,
+      projectId: null,
+      categoryId: categoryIds.get(seed.categoryName)!,
       ticketStatusId,
       createdById: admin.id,
       firstRespondedAt: seed.statusName === 'Todo' ? null : manilaInstant(workDates[0], '09:00'),
@@ -545,7 +538,16 @@ async function seedTickets(params: {
       createdAt,
       updatedAt: resolvedAt ?? createdAt,
     };
-    const ticketId = stableId(`ticket:${seed.ticketNumber}`);
+    const ticketKey = `ticket:${seed.ticketNumber}`;
+    const ticketId = stableId(ticketKey);
+    await prisma.tickets.updateMany({
+      where: {
+        id: legacyStableId(ticketKey),
+        organizationId,
+        ticketNumber: seed.ticketNumber,
+      },
+      data: { id: ticketId },
+    });
     const ticketUsingNumber = await prisma.tickets.findUnique({
       where: { organizationId_ticketNumber: { organizationId, ticketNumber: seed.ticketNumber } },
       select: { id: true },
@@ -572,8 +574,14 @@ async function seedTickets(params: {
       });
     }
 
+    const createdActivityKey = `ticket-activity:${seed.ticketNumber}:created`;
+    const createdActivityId = stableId(createdActivityKey);
+    await prisma.ticketActivity.updateMany({
+      where: { id: legacyStableId(createdActivityKey), ticketId: ticket.id },
+      data: { id: createdActivityId },
+    });
     await prisma.ticketActivity.upsert({
-      where: { id: stableId(`ticket-activity:${seed.ticketNumber}:created`) },
+      where: { id: createdActivityId },
       update: {
         ticketId: ticket.id,
         actorMemberId: admin.memberId,
@@ -582,7 +590,7 @@ async function seedTickets(params: {
         createdAt,
       },
       create: {
-        id: stableId(`ticket-activity:${seed.ticketNumber}:created`),
+        id: createdActivityId,
         ticketId: ticket.id,
         actorMemberId: admin.memberId,
         type: TicketActivityType.CREATED,
@@ -591,8 +599,14 @@ async function seedTickets(params: {
       },
     });
     if (resolvedAt) {
+      const completedActivityKey = `ticket-activity:${seed.ticketNumber}:completed`;
+      const completedActivityId = stableId(completedActivityKey);
+      await prisma.ticketActivity.updateMany({
+        where: { id: legacyStableId(completedActivityKey), ticketId: ticket.id },
+        data: { id: completedActivityId },
+      });
       await prisma.ticketActivity.upsert({
-        where: { id: stableId(`ticket-activity:${seed.ticketNumber}:completed`) },
+        where: { id: completedActivityId },
         update: {
           ticketId: ticket.id,
           actorMemberId: admin.memberId,
@@ -601,7 +615,7 @@ async function seedTickets(params: {
           createdAt: resolvedAt,
         },
         create: {
-          id: stableId(`ticket-activity:${seed.ticketNumber}:completed`),
+          id: completedActivityId,
           ticketId: ticket.id,
           actorMemberId: admin.memberId,
           type: TicketActivityType.STATUS_CHANGED,
@@ -614,7 +628,6 @@ async function seedTickets(params: {
     result.get(seed.teamName)![completed ? 'completed' : 'open'].push({
       id: ticket.id,
       title: ticket.title,
-      projectId: ticket.projectId!,
     });
   }
 
@@ -626,10 +639,9 @@ async function seedAttendanceAndTimesheets(params: {
   admin: SeededUser;
   teamMembers: Map<TeamName, SeededUser[]>;
   ticketsByTeam: Map<TeamName, { completed: SeededTicket[]; open: SeededTicket[] }>;
-  projectIds: Map<TeamName, string>;
   workDates: string[];
 }): Promise<{ attendanceCount: number; leaveCount: number; timesheetCount: number }> {
-  const { organizationId, admin, teamMembers, ticketsByTeam, projectIds, workDates } = params;
+  const { organizationId, admin, teamMembers, ticketsByTeam, workDates } = params;
   const leaveDayByEmail = new Map<string, number>([
     ['geo.maryjairellemangune@gmail.com', 2],
     ['demo.sofia.mendoza@geoplanph.com', 4],
@@ -709,7 +721,17 @@ async function seedAttendanceAndTimesheets(params: {
         const ticket = candidateTickets[(memberIndex + dayIndex) % candidateTickets.length];
         const submittedAt = manilaInstant(workDate, '17:00');
         const approvedAt = manilaInstant(workDate, '18:00');
-        const entryId = stableId(`timesheet:${member.email}:${workDate}`);
+        const entryKey = `timesheet:${member.email}:${workDate}`;
+        const entryId = stableId(entryKey);
+        await prisma.timesheetEntry.updateMany({
+          where: {
+            id: legacyStableId(entryKey),
+            organizationId,
+            userId: member.id,
+            workDate: utcDate(workDate),
+          },
+          data: { id: entryId },
+        });
         const entryData = isLeave
           ? {
               organizationId,
@@ -738,7 +760,7 @@ async function seedAttendanceAndTimesheets(params: {
           : {
               organizationId,
               userId: member.id,
-              projectId: projectIds.get(team.name)!,
+              projectId: null,
               ticketId: ticket.id,
               description: ticket.title,
               workDate: utcDate(workDate),
@@ -746,7 +768,7 @@ async function seedAttendanceAndTimesheets(params: {
               location: timesheetLocation,
               workType: TimesheetWorkType.REGULAR,
               task: ticket.title,
-              projectDescription: team.projectName,
+              projectDescription: null,
               isOvertime: false,
               isNightDifferential: false,
               status: TimesheetEntryStatus.APPROVED,
@@ -804,7 +826,7 @@ async function main(): Promise<void> {
   }
 
   await seedWorkSchedule(organization.id, teamIds);
-  const projectIds = await seedProjects(organization.id, teamMembers);
+  await cleanupSeededProjects(organization.id);
   const workDates = previousWorkdays(WORKDAY_COUNT);
   const ticketsByTeam = await seedTickets({
     organizationId: organization.id,
@@ -812,16 +834,15 @@ async function main(): Promise<void> {
     teamIds,
     categoryIds,
     statusIds,
-    projectIds,
     teamMembers,
     workDates,
   });
+  await cleanupLegacyTeamCategories(organization.id);
   const history = await seedAttendanceAndTimesheets({
     organizationId: organization.id,
     admin,
     teamMembers,
     ticketsByTeam,
-    projectIds,
     workDates,
   });
 

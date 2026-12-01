@@ -183,7 +183,7 @@ describe('Ticket department access across service surfaces', () => {
       expect(list.data.map(t => t.id)).toEqual(expected);
       expect(list.meta.total).toBe(expected.length);
       expect(stats).toEqual({ total: expected.length, urgent: 0, high: expected.length, overdue: expected.length });
-      expect(facets.views).toEqual({ all: expected.length, active: 0, backlog: 0, closed: 0 });
+      expect(facets.views).toEqual({ all: expected.length, open: 0, closed: 0 });
       expect(facets.noStatusCount).toBe(expected.length);
       expect(facets.priorities.reduce((sum, p) => sum + p.count, 0)).toBe(expected.length);
       if (userId === 'admin' || userId === 'owner') expect(db.teamMember.findMany).not.toHaveBeenCalled();
@@ -241,10 +241,10 @@ describe('Ticket department access across service surfaces', () => {
   it('scopes nonempty status groups and board views as well as priority groups', async () => {
     Object.assign(tickets[0], { ticketStatusId: 'open', ticketStatus: { category: 'STARTED' } });
     Object.assign(tickets[1], { ticketStatusId: 'backlog', ticketStatus: { category: 'BACKLOG' }, priority: 'URGENT' });
-    const list = await service.getAllTickets({ ...page, view: 'active' }, 'org', 'u');
-    const facets = await service.getFacets({ view: 'active' }, 'org', 'u');
+    const list = await service.getAllTickets({ ...page, view: 'open' }, 'org', 'u');
+    const facets = await service.getFacets({ view: 'open' }, 'org', 'u');
     expect(list.meta.total).toBe(1);
-    expect(facets.views).toEqual({ all: 1, active: 1, backlog: 0, closed: 0 });
+    expect(facets.views).toEqual({ all: 1, open: 1, closed: 0 });
     expect(facets.statuses).toEqual([{ ticketStatusId: 'open', count: 1 }]);
     expect(facets.priorities).toEqual([{ priority: 'HIGH', count: 1 }]);
     expect(facets.noStatusCount).toBe(0);

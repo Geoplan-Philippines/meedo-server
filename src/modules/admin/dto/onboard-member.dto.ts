@@ -1,12 +1,21 @@
-import { IsEmail, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+
+import { trimString } from './member-field.transforms';
 
 export type OnboardMemberRole = 'member' | 'admin' | 'owner';
 
+/** Max length of an employee code or a Hikvision biometrics ID. */
+export const MEMBER_CODE_MAX_LENGTH = 50;
+
 export class OnboardMemberDTO {
+  @Transform(trimString)
   @IsString()
+  @IsNotEmpty({ message: 'Name is required' })
   @MaxLength(100)
   name!: string;
 
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
   @IsEmail()
   email!: string;
 
@@ -15,15 +24,18 @@ export class OnboardMemberDTO {
   @MaxLength(128)
   password!: string;
 
-  @IsOptional()
+  /** HR employee code; every member needs one. Unique across users. */
+  @Transform(trimString)
   @IsString()
-  @MaxLength(50)
-  employeeCode?: string;
+  @IsNotEmpty({ message: 'Employee code is required' })
+  @MaxLength(MEMBER_CODE_MAX_LENGTH)
+  employeeCode!: string;
 
   /** Hikvision device employee number, used to match biometric taps to this user. */
   @IsOptional()
+  @Transform(trimString)
   @IsString()
-  @MaxLength(50)
+  @MaxLength(MEMBER_CODE_MAX_LENGTH)
   biometricsId?: string;
 
   @IsOptional()

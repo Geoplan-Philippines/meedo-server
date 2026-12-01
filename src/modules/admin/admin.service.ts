@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -16,10 +17,14 @@ export class AdminService {
   private readonly logger = new Logger(AdminService.name);
 
   async onboardMember(dto: OnboardMemberDTO, organizationId: string) {
-    // Validate the schedule up front so a bad id fails before any user is created.
-    if (dto.weeklyScheduleId) {
-      await this.assertScheduleInOrganization(dto.weeklyScheduleId, organizationId);
-    }
+    // Check everything that can be checked before the account exists, so a bad
+    // request fails fast with a clear message instead of creating a user and
+    // rolling it back.
+    await Promise.all([
+      dto.weeklyScheduleId ? this.assertScheduleInOrganization(dto.weeklyScheduleId, organizationId) : null,
+      dto.teamId ? this.assertTeamInOrganization(dto.teamId, organizationId) : null,
+      this.assertIdentifiersAvailable({ employeeCode: dto.employeeCode, biometricsId: dto.biometricsId }),
+    ]);
 
     const { user } = await auth.api.signUpEmail({
       body: {
@@ -32,16 +37,14 @@ export class AdminService {
     try {
       // better-auth's sign-up only accepts name/email/password, so persist the
       // employee code and biometrics ID separately. A unique-constraint clash
-      // here rolls back the freshly created user via the catch below.
-      if (dto.employeeCode || dto.biometricsId) {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            ...(dto.employeeCode ? { employeeCode: dto.employeeCode } : {}),
-            ...(dto.biometricsId ? { biometricsId: dto.biometricsId } : {}),
-          },
-        });
-      }
+      // (a concurrent onboarding took the code) rolls back the user below.
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          employeeCode: dto.employeeCode,
+          ...(dto.biometricsId ? { biometricsId: dto.biometricsId } : {}),
+        },
+      });
 
       const member = await auth.api.addMember({
         body: {
@@ -65,8 +68,8 @@ export class AdminService {
       return {
         user: {
           ...user,
-          employeeCode: dto.employeeCode ?? null,
-          biometricsId: dto.biometricsId ?? null,
+          employeeCode: dto.employeeCode,
+          biometricsId: dto.biometricsId || null,
         },
         member,
       };
@@ -156,19 +159,14 @@ export class AdminService {
       throw new BadRequestException('Name cannot be empty');
     }
 
-    if (dto.teamId) {
-      const team = await prisma.team.findFirst({
-        where: { id: dto.teamId, organizationId },
-        select: { id: true },
-      });
-      if (!team) {
-        throw new BadRequestException('Team does not belong to the active organization');
-      }
-    }
-
-    if (dto.weeklyScheduleId) {
-      await this.assertScheduleInOrganization(dto.weeklyScheduleId, organizationId);
-    }
+    await Promise.all([
+      dto.teamId ? this.assertTeamInOrganization(dto.teamId, organizationId) : null,
+      dto.weeklyScheduleId ? this.assertScheduleInOrganization(dto.weeklyScheduleId, organizationId) : null,
+      this.assertIdentifiersAvailable(
+        { employeeCode: dto.employeeCode, biometricsId: this.normalizeOptionalValue(dto.biometricsId) },
+        member.userId,
+      ),
+    ]);
 
     const userData: Prisma.UserUpdateInput = {
       ...(dto.name !== undefined ? { name } : {}),
@@ -180,9 +178,7 @@ export class AdminService {
               : {}),
           }
         : {}),
-      ...(dto.employeeCode !== undefined
-        ? { employeeCode: this.normalizeOptionalValue(dto.employeeCode) }
-        : {}),
+      ...(dto.employeeCode !== undefined ? { employeeCode: dto.employeeCode } : {}),
       ...(dto.biometricsId !== undefined
         ? { biometricsId: this.normalizeOptionalValue(dto.biometricsId) }
         : {}),
@@ -249,7 +245,43 @@ export class AdminService {
     }
   }
 
-  private normalizeOptionalValue(value: string | null): string | null {
+  private async assertTeamInOrganization(teamId: string, organizationId: string): Promise<void> {
+    const team = await prisma.team.findFirst({
+      where: { id: teamId, organizationId },
+      select: { id: true },
+    });
+    if (!team) {
+      throw new BadRequestException('Team does not belong to the active organization');
+    }
+  }
+
+  /**
+   * Employee codes and biometrics IDs are unique per user. Checking first turns
+   * a database unique-constraint error into a message the admin can act on.
+   * `exceptUserId` skips the member being edited.
+   */
+  private async assertIdentifiersAvailable(
+    fields: { employeeCode?: string | null; biometricsId?: string | null },
+    exceptUserId?: string,
+  ): Promise<void> {
+    const notSelf = exceptUserId ? { id: { not: exceptUserId } } : {};
+    const [codeOwner, biometricsOwner] = await Promise.all([
+      fields.employeeCode
+        ? prisma.user.findFirst({ where: { employeeCode: fields.employeeCode, ...notSelf }, select: { id: true } })
+        : null,
+      fields.biometricsId
+        ? prisma.user.findFirst({ where: { biometricsId: fields.biometricsId, ...notSelf }, select: { id: true } })
+        : null,
+    ]);
+    if (codeOwner) {
+      throw new ConflictException(`Employee code ${fields.employeeCode} is already assigned to another user.`);
+    }
+    if (biometricsOwner) {
+      throw new ConflictException(`Biometrics ID ${fields.biometricsId} is already assigned to another user.`);
+    }
+  }
+
+  private normalizeOptionalValue(value: string | null | undefined): string | null {
     return value?.trim() || null;
   }
 }

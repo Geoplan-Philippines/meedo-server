@@ -118,18 +118,17 @@ export interface TicketStats {
   overdue: number;
 }
 
-/** Board views shown as separated tabs in the ticket list. */
-export const TICKET_VIEWS = ['backlog', 'active', 'closed', 'all'] as const;
+/** High-level ticket states shown as tabs in the ticket list. */
+export const TICKET_VIEWS = ['open', 'closed', 'all'] as const;
 export type TicketView = (typeof TICKET_VIEWS)[number];
 
 /**
  * Which status lifecycle categories each board view includes. `all` applies no
  * category filter (it is intentionally absent here). Centralized so clients
- * never hardcode what "Backlog" or "Closed" mean. The server owns the mapping.
+ * never hardcode what "Open" or "Closed" mean. The server owns the mapping.
  */
 export const TICKET_VIEW_CATEGORIES: Record<Exclude<TicketView, 'all'>, TicketStatusCategory[]> = {
-  backlog: [TicketStatusCategory.BACKLOG],
-  active: [TicketStatusCategory.UNSTARTED, TicketStatusCategory.STARTED],
+  open: [TicketStatusCategory.BACKLOG, TicketStatusCategory.UNSTARTED, TicketStatusCategory.STARTED],
   closed: [TicketStatusCategory.COMPLETED, TicketStatusCategory.CANCELED],
 };
 

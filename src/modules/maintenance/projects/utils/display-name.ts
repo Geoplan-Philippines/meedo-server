@@ -1,7 +1,13 @@
 import { Prisma } from '@prisma/client';
 
-/** Max length of an admin-set project or client display name. */
+/**
+ * Max length of an admin rename. Kept at 200 because a rename starts from the
+ * synced Apptivo name, which can be that long.
+ */
 export const DISPLAY_NAME_MAX_LENGTH = 200;
+
+/** Max length of the name of a client or project created in Meedo. */
+export const NEW_RECORD_NAME_MAX_LENGTH = 100;
 
 type ProjectNameFields = {
   displayName?: string | null;

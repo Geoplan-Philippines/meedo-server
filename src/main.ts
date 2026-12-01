@@ -1,10 +1,14 @@
 import { NestFactory } from '@nestjs/core';
 import { VersioningType } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import compression from 'compression';
 import helmet from 'helmet';
 
 import { AppModule } from './app.module';
 import { env } from './core/config/env.config';
+
+/** Responses smaller than this are not worth compressing. */
+const COMPRESSION_THRESHOLD_BYTES = 1024;
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -17,6 +21,8 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   app.use(helmet());
+  // Gzip JSON responses (list pages, ticket detail). Small bodies are sent as is.
+  app.use(compression({ threshold: COMPRESSION_THRESHOLD_BYTES }));
 
   app.enableCors({
     origin: env.CORS_ALLOWED_ORIGINS,

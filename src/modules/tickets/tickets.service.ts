@@ -133,9 +133,8 @@ export class TicketsService {
     // Status/priority badges reflect the current view, so they match the list.
     const viewWhere: Prisma.TicketsWhereInput = { ...contextWhere, ...this.buildViewWhere(view) };
 
-    const [backlog, active, closed, all, statusGroups, priorityGroups] = await Promise.all([
-      this.prisma.tickets.count({ where: { ...contextWhere, ...this.buildViewWhere('backlog') } }),
-      this.prisma.tickets.count({ where: { ...contextWhere, ...this.buildViewWhere('active') } }),
+    const [open, closed, all, statusGroups, priorityGroups] = await Promise.all([
+      this.prisma.tickets.count({ where: { ...contextWhere, ...this.buildViewWhere('open') } }),
       this.prisma.tickets.count({ where: { ...contextWhere, ...this.buildViewWhere('closed') } }),
       this.prisma.tickets.count({ where: contextWhere }),
       this.prisma.tickets.groupBy({ by: ['ticketStatusId'], where: {
@@ -146,7 +145,7 @@ export class TicketsService {
     ]);
 
     return {
-      views: { backlog, active, closed, all },
+      views: { open, closed, all },
       noStatusCount: statusGroups.find((group) => group.ticketStatusId === null)?._count._all ?? 0,
       statuses: statusGroups
         .filter((group): group is typeof group & { ticketStatusId: string } => group.ticketStatusId !== null)

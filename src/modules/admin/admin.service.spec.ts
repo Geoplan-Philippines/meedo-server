@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AdminService } from './admin.service';
 import { auth } from '../../core/auth/auth';
@@ -11,11 +12,15 @@ jest.mock('../../core/auth/auth', () => ({
   },
 }));
 
+const mockPrisma = {
+  user: { delete: jest.fn(), update: jest.fn(), findFirst: jest.fn() },
+  team: { findFirst: jest.fn() },
+};
+
+// A getter, so the mock object is read when the service runs, after it is initialised.
 jest.mock('../../core/database/prisma.client', () => ({
-  prisma: {
-    user: {
-      delete: jest.fn().mockResolvedValue(undefined),
-    },
+  get prisma() {
+    return mockPrisma;
   },
 }));
 
@@ -47,6 +52,10 @@ describe('AdminService', () => {
 
     service = module.get<AdminService>(AdminService);
     jest.clearAllMocks();
+    mockPrisma.user.delete.mockResolvedValue(mockUser);
+    mockPrisma.user.update.mockResolvedValue(mockUser);
+    mockPrisma.user.findFirst.mockResolvedValue(null);
+    mockPrisma.team.findFirst.mockResolvedValue({ id: 'team-uuid-1' });
   });
 
   describe('onboardMember', () => {
@@ -54,6 +63,7 @@ describe('AdminService', () => {
       name: 'Juan Dela Cruz',
       email: 'juan@geoplan.ph',
       password: 'password123',
+      employeeCode: 'EMP-001',
     };
 
     it('creates a user and adds them to the organization', async () => {
@@ -77,8 +87,12 @@ describe('AdminService', () => {
           teamId: undefined,
         },
       });
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: mockUser.id },
+        data: { employeeCode: 'EMP-001' },
+      });
       expect(result).toEqual({
-        user: { ...mockUser, employeeCode: null, biometricsId: null },
+        user: { ...mockUser, employeeCode: 'EMP-001', biometricsId: null },
         member: mockMember,
       });
     });
@@ -116,11 +130,41 @@ describe('AdminService', () => {
       await expect(service.onboardMember(dto, 'org-uuid-1')).rejects.toThrow('Email already exists');
     });
 
-    it('throws when addMember fails', async () => {
+    it('throws when addMember fails and removes the half-created user', async () => {
       jest.mocked(auth.api.signUpEmail).mockResolvedValue({ token: 'example-token', user: mockUser });
       jest.mocked(auth.api.addMember).mockRejectedValue(new Error('Failed to add member'));
 
       await expect(service.onboardMember(dto, 'org-uuid-1')).rejects.toThrow('Failed to add member');
+      expect(mockPrisma.user.delete).toHaveBeenCalledWith({ where: { id: mockUser.id } });
+    });
+
+    it('rejects a taken employee code before creating any account', async () => {
+      mockPrisma.user.findFirst.mockResolvedValueOnce({ id: 'someone-else' });
+
+      await expect(service.onboardMember(dto, 'org-uuid-1')).rejects.toThrow(
+        new ConflictException('Employee code EMP-001 is already assigned to another user.'),
+      );
+      expect(auth.api.signUpEmail).not.toHaveBeenCalled();
+    });
+
+    it('rejects a taken biometrics ID before creating any account', async () => {
+      mockPrisma.user.findFirst.mockImplementation((args: { where: Record<string, unknown> }) =>
+        Promise.resolve('biometricsId' in args.where ? { id: 'someone-else' } : null),
+      );
+
+      await expect(service.onboardMember({ ...dto, biometricsId: '42' }, 'org-uuid-1')).rejects.toThrow(
+        'Biometrics ID 42 is already assigned to another user.',
+      );
+      expect(auth.api.signUpEmail).not.toHaveBeenCalled();
+    });
+
+    it('rejects a team from another organization before creating any account', async () => {
+      mockPrisma.team.findFirst.mockResolvedValueOnce(null);
+
+      await expect(service.onboardMember({ ...dto, teamId: 'foreign-team' }, 'org-uuid-1')).rejects.toThrow(
+        'Team does not belong to the active organization',
+      );
+      expect(auth.api.signUpEmail).not.toHaveBeenCalled();
     });
   });
 });

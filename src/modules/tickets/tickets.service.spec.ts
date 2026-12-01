@@ -224,6 +224,19 @@ describe('TicketsService', () => {
   });
 
   describe('getAllTickets', () => {
+    it('treats backlog, unstarted, and started statuses as open', async () => {
+      mockPrismaService.tickets.findMany.mockResolvedValue([]);
+      mockPrismaService.tickets.count.mockResolvedValue(0);
+
+      await service.getAllTickets({ page: 1, limit: 25, view: 'open' }, 'org-uuid-1');
+
+      expect(mockPrismaService.tickets.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          ticketStatus: { is: { category: { in: ['BACKLOG', 'UNSTARTED', 'STARTED'] } } },
+        }),
+      }));
+    });
+
     it('filters no-status tickets and orders board pages by priority then update time', async () => {
       mockPrismaService.tickets.findMany.mockResolvedValue([]);
       mockPrismaService.tickets.count.mockResolvedValue(0);
@@ -486,11 +499,10 @@ describe('TicketsService', () => {
     });
 
     it('shapes view/status/priority counts and drops the null-status group', async () => {
-      // Promise.all order: backlog, active, closed, all.
+      // Promise.all order: open, closed, all.
       mockPrismaService.tickets.count
-        .mockResolvedValueOnce(1)
-        .mockResolvedValueOnce(2)
         .mockResolvedValueOnce(3)
+        .mockResolvedValueOnce(4)
         .mockResolvedValueOnce(10);
       mockPrismaService.tickets.groupBy
         .mockResolvedValueOnce([
@@ -503,7 +515,7 @@ describe('TicketsService', () => {
 
       expect(result).toEqual({
         noStatusCount: 2,
-        views: { backlog: 1, active: 2, closed: 3, all: 10 },
+        views: { open: 3, closed: 4, all: 10 },
         statuses: [{ ticketStatusId: 'st-1', count: 3 }],
         priorities: [{ priority: 'HIGH', count: 4 }],
       });
