@@ -5,7 +5,17 @@ import { IsBoolean, IsEnum, IsIn, IsOptional } from 'class-validator';
 
 import { ListQueryDTO, toBoolean } from 'src/common/dto/list-query.dto';
 
-export const LEAD_SORT_FIELDS = ['createdAt', 'firstName', 'lastName', 'email', 'company', 'phoneNumber', 'status'] as const;
+export const LEAD_SORT_FIELDS = [
+  'createdAt',
+  'receivedAt',
+  'firstName',
+  'lastName',
+  'email',
+  'company',
+  'phoneNumber',
+  'status',
+  'source',
+] as const;
 export type LeadSortField = (typeof LEAD_SORT_FIELDS)[number];
 
 /** Search matches first name, last name, email and company; every word must match. */

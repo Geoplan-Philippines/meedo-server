@@ -23,6 +23,25 @@ describe('IntegrationKeysService', () => {
     prisma.member.findUnique.mockResolvedValue({ id: 'member-a', role: 'admin' });
   });
 
+  it('answers with an empty state, not an error, when the organization has no key', async () => {
+    prisma.integrationKey.findUnique.mockResolvedValue(null);
+    await expect(service.getIntegrationKey(org, user)).resolves.toEqual({
+      hasKey: false,
+      prefix: null,
+      createdAt: null,
+    });
+    expect(prisma.integrationKey.findUnique).toHaveBeenCalledWith({ where: { organizationId: org } });
+  });
+
+  it('lets any member read the key state but not someone outside the organization', async () => {
+    prisma.member.findUnique.mockResolvedValue({ id: 'member-a', role: 'member' });
+    prisma.integrationKey.findUnique.mockResolvedValue(null);
+    await expect(service.getIntegrationKey(org, user)).resolves.toMatchObject({ hasKey: false });
+
+    prisma.member.findUnique.mockResolvedValue(null);
+    await expect(service.getIntegrationKey(org, user)).rejects.toThrow(ForbiddenException);
+  });
+
   it('returns only the prefix, never the full key', async () => {
     prisma.integrationKey.findUnique.mockResolvedValue({
       prefix: 'mdo_pk_abcde',
@@ -30,6 +49,7 @@ describe('IntegrationKeysService', () => {
       keyHash: 'deadbeef',
     });
     await expect(service.getIntegrationKey(org, user)).resolves.toEqual({
+      hasKey: true,
       prefix: 'mdo_pk_abcde',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
     });

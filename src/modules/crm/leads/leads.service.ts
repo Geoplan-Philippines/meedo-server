@@ -12,9 +12,11 @@ import { formatFieldValueErrors, parseFieldValues } from '../field-definitions/p
 import { CrmEventsService } from '../integration/crm-events.service';
 import { ChangeLeadStatusDTO } from './dto/change-lead-status.dto';
 import { CreateLeadDTO } from './dto/create-lead.dto';
-import { GetAllLeadsQueryDTO } from './dto/get-all-leads-query.dto';
+import { GetAllLeadsQueryDTO, type LeadSortField } from './dto/get-all-leads-query.dto';
 import { LeadValuesDTO } from './dto/lead-values.dto';
 import { asValueMap, leadCurrentValues, leadFieldValue, splitLeadValues } from './lead-record';
+
+const NULLABLE_SORT_FIELDS: ReadonlySet<LeadSortField> = new Set(['company', 'phoneNumber', 'source']);
 
 @Injectable()
 export class LeadsService {
@@ -85,7 +87,7 @@ export class LeadsService {
     const where = this.listWhere(query, organizationId);
     const sortField = query.sortField ?? 'createdAt';
     const sortOrder = query.sortOrder ?? (sortField === 'createdAt' ? 'desc' : 'asc');
-    const sort = sortField === 'company' || sortField === 'phoneNumber' ? { sort: sortOrder, nulls: 'last' as const } : sortOrder;
+    const sort = NULLABLE_SORT_FIELDS.has(sortField) ? { sort: sortOrder, nulls: 'last' as const } : sortOrder;
 
     const [leads, total] = await Promise.all([
       this.prisma.lead.findMany({

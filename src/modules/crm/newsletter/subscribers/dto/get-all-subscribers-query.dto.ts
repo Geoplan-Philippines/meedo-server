@@ -5,7 +5,7 @@ import { IsBoolean, IsEnum, IsIn, IsOptional } from 'class-validator';
 
 import { ListQueryDTO, toBoolean } from 'src/common/dto/list-query.dto';
 
-export const SUBSCRIBER_SORT_FIELDS = ['createdAt', 'email', 'name'] as const;
+export const SUBSCRIBER_SORT_FIELDS = ['createdAt', 'email', 'name', 'status', 'source'] as const;
 export type SubscriberSortField = (typeof SUBSCRIBER_SORT_FIELDS)[number];
 
 /** Search matches email and name; every word must match. */

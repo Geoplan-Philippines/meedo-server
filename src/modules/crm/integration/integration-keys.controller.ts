@@ -15,6 +15,7 @@ export class IntegrationKeysController {
 
   @Get()
   @ApiOperation({ summary: 'Read the integration key prefix. The full key is never returned.' })
+  @ApiOkResponse({ description: '{ hasKey, prefix, createdAt }. prefix and createdAt are null when there is no key.' })
   async getIntegrationKey(
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') userId: string,

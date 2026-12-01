@@ -1,9 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { LeadStatus } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 
 import { PrismaService } from '../../core/database/prisma.service';
 import { CrmEventsService } from './integration/crm-events.service';
+import { GetAllLeadsQueryDTO } from './leads/dto/get-all-leads-query.dto';
 import { LeadsService } from './leads/leads.service';
+import { GetAllSubscribersQueryDTO } from './newsletter/subscribers/dto/get-all-subscribers-query.dto';
 import { SubscribersService } from './newsletter/subscribers/subscribers.service';
 
 const org = 'org-a';
@@ -68,6 +72,39 @@ describe('CRM lists page, search and sort in the database', () => {
       orderBy: [{ company: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
     }));
     expect(prisma.lead.count).toHaveBeenCalledWith({ where });
+  });
+
+  it.each([
+    ['receivedAt', 'desc'],
+    ['source', { sort: 'desc', nulls: 'last' }],
+  ] as const)('leads: sorts by %s', async (sortField, order) => {
+    await leads.getAllLeads({ page: 1, limit: 10, sortField, sortOrder: 'desc' }, org, user);
+
+    expect(prisma.lead.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ [sortField]: order }, { id: 'asc' }],
+    }));
+  });
+
+  it.each([
+    ['status', 'asc'],
+    ['source', { sort: 'asc', nulls: 'last' }],
+  ] as const)('subscribers: sorts by %s', async (sortField, order) => {
+    await subscribers.getAllSubscribers({ page: 1, limit: 10, sortField }, org, user);
+
+    expect(prisma.newsletterSubscriber.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      orderBy: [{ [sortField]: order }, { id: 'asc' }],
+    }));
+  });
+
+  it.each([
+    [GetAllLeadsQueryDTO, ['createdAt', 'receivedAt', 'firstName', 'lastName', 'email', 'company', 'phoneNumber', 'status', 'source']],
+    [GetAllSubscribersQueryDTO, ['createdAt', 'email', 'name', 'status', 'source']],
+  ])('%p accepts every sortable column and nothing else', async (dto, fields) => {
+    const errorsFor = (sortField: string) =>
+      validate(plainToInstance<object, object>(dto, { sortField }), { whitelist: true, forbidNonWhitelisted: true });
+
+    for (const field of fields) await expect(errorsFor(field)).resolves.toEqual([]);
+    await expect(errorsFor('message')).resolves.toHaveLength(1);
   });
 
   it('subscribers: searches email and name and sorts by name with empty names last', async () => {

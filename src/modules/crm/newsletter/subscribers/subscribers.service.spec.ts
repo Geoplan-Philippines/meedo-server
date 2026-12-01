@@ -154,6 +154,30 @@ describe('SubscribersService', () => {
     });
   });
 
+  describe('getStats', () => {
+    it('counts total, new this month and unsubscribed over non-archived rows of the organization', async () => {
+      mockPrismaService.newsletterSubscriber.count
+        .mockResolvedValueOnce(10)
+        .mockResolvedValueOnce(3)
+        .mockResolvedValueOnce(2);
+
+      await expect(service.getStats(org, user)).resolves.toEqual({ total: 10, newThisMonth: 3, unsubscribed: 2 });
+
+      const active = { organizationId: org, isArchived: false };
+      expect(mockPrismaService.newsletterSubscriber.count.mock.calls).toEqual([
+        [{ where: active }],
+        [{ where: { ...active, createdAt: { gte: expect.any(Date) as Date } } }],
+        [{ where: { ...active, status: 'UNSUBSCRIBED' } }],
+      ]);
+    });
+
+    it('rejects a caller who is not a member before counting', async () => {
+      mockPrismaService.member.findUnique.mockResolvedValue(null);
+      await expect(service.getStats(org, user)).rejects.toThrow(ForbiddenException);
+      expect(mockPrismaService.newsletterSubscriber.count).not.toHaveBeenCalled();
+    });
+  });
+
   describe('unsubscribeByToken', () => {
     it('marks a subscribed row unsubscribed and is idempotent', async () => {
       mockPrismaService.newsletterSubscriber.findUnique.mockResolvedValue(mockSubscriber);

@@ -33,13 +33,20 @@ Lead custom fields live in `field_definitions` (`collection = lead`) with values
 in `leads.values`. System field keys are locked. Authenticated lead detail,
 status, archive, restore, manual create, and CSV export are org-scoped.
 
+Lead and subscriber list and export take `isArchived`: `true` returns only
+archived rows, omitted or `false` only non-archived ones. Both stats endpoints
+count non-archived rows.
+
 Subscribers use the same field-definition table (`collection = subscriber`) with
 `SUBSCRIBED` / `UNSUBSCRIBED` status, archive, export, and real stats. Public
 `GET` and `POST /public/unsubscribe/:token` are anonymous and idempotent and
 return the same confirmation whether the token is valid.
 
 Website integration keys are `mdo_pk_` plus 32 random bytes (base64url), stored
-as a SHA-256 hash and display prefix. `POST /public/:orgSlug/leads` and
+as a SHA-256 hash and display prefix. The key is managed at
+`/settings/website/integration-key`; `GET` answers `{ hasKey, prefix, createdAt }`
+and is a normal 200 with `hasKey: false` before a key exists. Webhooks are managed
+at `/settings/website/webhooks`. `POST /public/:orgSlug/leads` and
 `POST /public/:orgSlug/subscribers` require `x-integration-key`, are anonymous,
 throttled, and capped per organization per UTC day. A non-empty `honeypot`
 returns `{ id }` without creating a row. Webhooks are signed

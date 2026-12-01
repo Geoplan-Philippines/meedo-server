@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service';
 import { requireCrmMembership } from '../crm-membership';
@@ -11,8 +11,8 @@ export class IntegrationKeysService {
   async getIntegrationKey(organizationId: string, userId: string) {
     await requireCrmMembership(this.prisma, organizationId, userId);
     const record = await this.prisma.integrationKey.findUnique({ where: { organizationId } });
-    if (!record) throw new NotFoundException('No integration key for this organization.');
-    return { prefix: record.prefix, createdAt: record.createdAt };
+    if (!record) return { hasKey: false, prefix: null, createdAt: null };
+    return { hasKey: true, prefix: record.prefix, createdAt: record.createdAt };
   }
 
   async rotateIntegrationKey(organizationId: string, userId: string) {

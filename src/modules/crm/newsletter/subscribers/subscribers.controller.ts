@@ -19,7 +19,7 @@ export class SubscribersController {
 
   @Get('stats')
   @ApiCookieAuth()
-  @ApiOperation({ summary: 'New-this-month and unsubscribed counts for the active organization' })
+  @ApiOperation({ summary: 'Total, new-this-month and unsubscribed counts of non-archived subscribers in the active organization' })
   async getStats(
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') userId: string,

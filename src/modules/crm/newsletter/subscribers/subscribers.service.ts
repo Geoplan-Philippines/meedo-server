@@ -11,7 +11,7 @@ import { resolveDefaultOrganizationId } from '../../default-organization';
 import { formatFieldValueErrors, parseFieldValues } from '../../field-definitions/parse-field-values';
 import { CrmEventsService } from '../../integration/crm-events.service';
 import { CreateSubscriberDTO } from './dto/create-subscriber.dto';
-import { GetAllSubscribersQueryDTO } from './dto/get-all-subscribers-query.dto';
+import { GetAllSubscribersQueryDTO, type SubscriberSortField } from './dto/get-all-subscribers-query.dto';
 import { SubscriberValuesDTO } from './dto/subscriber-values.dto';
 import { startOfCurrentMonthManila } from './manila-month';
 import {
@@ -22,6 +22,8 @@ import {
   subscriberCurrentValues,
   subscriberFieldValue,
 } from './subscriber-record';
+
+const NULLABLE_SORT_FIELDS: ReadonlySet<SubscriberSortField> = new Set(['name', 'source']);
 
 @Injectable()
 export class SubscribersService {
@@ -49,18 +51,20 @@ export class SubscribersService {
   async getStats(
     organizationId: string,
     userId: string,
-  ): Promise<{ newThisMonth: number; unsubscribed: number }> {
+  ): Promise<{ total: number; newThisMonth: number; unsubscribed: number }> {
     await requireCrmMembership(this.prisma, organizationId, userId);
-    const monthStart = startOfCurrentMonthManila();
-    const [newThisMonth, unsubscribed] = await Promise.all([
+    // All three counts cover the same rows as the non-archived list.
+    const active: Prisma.NewsletterSubscriberWhereInput = { organizationId, isArchived: false };
+    const [total, newThisMonth, unsubscribed] = await Promise.all([
+      this.prisma.newsletterSubscriber.count({ where: active }),
       this.prisma.newsletterSubscriber.count({
-        where: { organizationId, createdAt: { gte: monthStart } },
+        where: { ...active, createdAt: { gte: startOfCurrentMonthManila() } },
       }),
       this.prisma.newsletterSubscriber.count({
-        where: { organizationId, status: SubscriberStatus.UNSUBSCRIBED, isArchived: false },
+        where: { ...active, status: SubscriberStatus.UNSUBSCRIBED },
       }),
     ]);
-    return { newThisMonth, unsubscribed };
+    return { total, newThisMonth, unsubscribed };
   }
 
   async getAllSubscribers(
@@ -77,7 +81,7 @@ export class SubscribersService {
       this.prisma.newsletterSubscriber.findMany({
         where,
         ...pageArgs(query),
-        orderBy: [{ [sortField]: sortField === 'name' ? { sort: sortOrder, nulls: 'last' } : sortOrder }, { id: 'asc' }],
+        orderBy: [{ [sortField]: NULLABLE_SORT_FIELDS.has(sortField) ? { sort: sortOrder, nulls: 'last' } : sortOrder }, { id: 'asc' }],
       }),
       this.prisma.newsletterSubscriber.count({ where }),
     ]);
