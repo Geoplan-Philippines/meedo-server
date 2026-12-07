@@ -1,25 +1,215 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import type { IncomingHttpHeaders } from 'node:http';
 import type { Prisma } from '@prisma/client';
+import { fromNodeHeaders } from "better-auth/node";
 
 import { auth } from '../../core/auth/auth';
+import { env } from '../../core/config/env.config';
 import { prisma } from '../../core/database/prisma.client';
+import { MailService } from '../../core/mail/mail.service';
+import { InviteMemberDTO } from './dto/invite-member.dto';
 import { OnboardMemberDTO } from './dto/onboard-member.dto';
+import { SetPasswordDTO } from './dto/set-password.dto';
 import { UpdateMemberDTO } from './dto/update-member.dto';
+
+const INVITE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
 
+  constructor(private readonly mailService: MailService) {}
+
+  // ---------------------------------------------------------------------------
+  // Invite flow
+  // ---------------------------------------------------------------------------
+
+  async inviteMember(dto: InviteMemberDTO, organizationId: string, inviterId: string) {
+    await Promise.all([
+      dto.teamId ? this.assertTeamInOrganization(dto.teamId, organizationId) : null,
+    ]);
+
+    // Cancel any existing pending invitation for this email in the same org so
+    // re-invite gets a fresh 7-day window.
+    await prisma.invitation.updateMany({
+      where: { email: dto.email, organizationId, status: 'pending' },
+      data: { status: 'canceled' },
+    });
+
+    const expiresAt = new Date(Date.now() + INVITE_EXPIRY_MS);
+
+    const [invitation, inviter, organization] = await Promise.all([
+      prisma.invitation.create({
+        data: {
+          email: dto.email,
+          role: dto.role,
+          status: 'pending',
+          expiresAt,
+          inviterId,
+          organizationId,
+          teamId: dto.teamId ?? null,
+        },
+      }),
+      prisma.user.findUnique({ where: { id: inviterId }, select: { name: true } }),
+      prisma.organization.findUnique({ where: { id: organizationId }, select: { name: true } }),
+    ]);
+
+    if (!env.CLIENT_URL) {
+      return {
+        id: invitation.id,
+        email: invitation.email,
+        role: invitation.role,
+        status: invitation.status,
+        expiresAt: invitation.expiresAt,
+        acceptUrl: null,
+        emailSent: false,
+        emailError: 'CLIENT_URL is not configured',
+      };
+    }
+
+    const acceptUrl = `${env.CLIENT_URL}/invite/${invitation.id}`;
+
+    const mailResult = await this.mailService.sendInvitationEmail({
+      to: invitation.email,
+      inviterName: inviter?.name ?? 'A team admin',
+      organizationName: organization?.name ?? 'your organization',
+      role: invitation.role ?? 'member',
+      acceptUrl,
+      expiresAt,
+    });
+
+    return {
+      id: invitation.id,
+      email: invitation.email,
+      role: invitation.role,
+      status: invitation.status,
+      expiresAt: invitation.expiresAt,
+      acceptUrl,
+      emailSent: mailResult.sent,
+      ...(mailResult.error ? { emailError: mailResult.error } : {}),
+    };
+  }
+
+  async listInvitations(organizationId: string) {
+    return prisma.invitation.findMany({
+      where: { organizationId, status: 'pending' },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        createdAt: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+    });
+  }
+
+  async cancelInvitation(invitationId: string, organizationId: string) {
+    const invitation = await prisma.invitation.findFirst({
+      where: { id: invitationId, organizationId },
+      select: { id: true, status: true },
+    });
+
+    if (!invitation) throw new NotFoundException('Invitation not found');
+    if (invitation.status !== 'pending') throw new BadRequestException('Invitation is not pending');
+
+    await prisma.invitation.update({
+      where: { id: invitationId },
+      data: { status: 'canceled' },
+    });
+  }
+
+  async getInvitationDetails(invitationId: string) {
+    const invitation = await prisma.invitation.findUnique({
+      where: { id: invitationId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        user: { select: { name: true } },
+      },
+    });
+
+    if (!invitation) throw new NotFoundException('Invitation not found');
+
+    return {
+      id: invitation.id,
+      email: invitation.email,
+      role: invitation.role,
+      status: invitation.status,
+      expiresAt: invitation.expiresAt,
+      inviterName: invitation.user?.name ?? null,
+    };
+  }
+
+  async getInvitationPreview(invitationId: string) {
+    const invitation = await prisma.invitation.findUnique({
+      where: { id: invitationId },
+      select: {
+        email: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        user: { select: { name: true } },
+        organization: { select: { name: true } },
+      },
+    });
+
+    if (!invitation) throw new NotFoundException('Invitation not found');
+
+    if (invitation.status === 'accepted') {
+      throw new GoneException({ reason: 'accepted', message: 'Invitation already accepted' });
+    }
+    if (invitation.status === 'canceled') {
+      throw new GoneException({ reason: 'canceled', message: 'Invitation was canceled' });
+    }
+    if (new Date(invitation.expiresAt) < new Date()) {
+      throw new GoneException({ reason: 'expired', message: 'Invitation has expired' });
+    }
+
+    return {
+      email: invitation.email,
+      role: invitation.role ?? 'member',
+      expiresAt: invitation.expiresAt,
+      inviterName: invitation.user?.name ?? 'A team admin',
+      organizationName: invitation.organization.name,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Password management
+  // ---------------------------------------------------------------------------
+
+  async setPassword(dto: SetPasswordDTO, headers: IncomingHttpHeaders) {
+    const result = await auth.api.setPassword({
+      body: { newPassword: dto.newPassword },
+      headers: fromNodeHeaders(headers),
+    });
+
+    if (!result) {
+      throw new UnauthorizedException('Session not found. Please sign in first.');
+    }
+
+    return { message: 'Password set successfully' };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Member management (kept for backward compatibility with existing tests)
+  // ---------------------------------------------------------------------------
+
   async onboardMember(dto: OnboardMemberDTO, organizationId: string) {
-    // Check everything that can be checked before the account exists, so a bad
-    // request fails fast with a clear message instead of creating a user and
-    // rolling it back.
     await Promise.all([
       dto.weeklyScheduleId ? this.assertScheduleInOrganization(dto.weeklyScheduleId, organizationId) : null,
       dto.teamId ? this.assertTeamInOrganization(dto.teamId, organizationId) : null,
@@ -35,9 +225,6 @@ export class AdminService {
     });
 
     try {
-      // better-auth's sign-up only accepts name/email/password, so persist the
-      // employee code and biometrics ID separately. A unique-constraint clash
-      // (a concurrent onboarding took the code) rolls back the user below.
       await prisma.user.update({
         where: { id: user.id },
         data: {
@@ -46,7 +233,7 @@ export class AdminService {
         },
       });
 
-      const member = await auth.api.addMember({
+      const member = await (auth.api as any).addMember({
         body: {
           userId: user.id,
           role: dto.role ?? 'member',
@@ -74,8 +261,6 @@ export class AdminService {
         member,
       };
     } catch (error) {
-      // Roll back the orphaned user, but never let a cleanup failure mask the
-      // original addMember error the caller actually needs to see.
       await prisma.user.delete({ where: { id: user.id } }).catch((cleanupError) => {
         this.logger.error(
           `Failed to roll back user ${user.id} after addMember failed`,
@@ -129,7 +314,6 @@ export class AdminService {
     return {
       ...member,
       teamId: teamMember?.teamId ?? null,
-      // Lets the edit form show the team without loading every team.
       team: teamMember?.team ?? null,
       weeklyScheduleId: scheduleAssignment?.weeklyScheduleId ?? null,
     };
@@ -255,11 +439,6 @@ export class AdminService {
     }
   }
 
-  /**
-   * Employee codes and biometrics IDs are unique per user. Checking first turns
-   * a database unique-constraint error into a message the admin can act on.
-   * `exceptUserId` skips the member being edited.
-   */
   private async assertIdentifiersAvailable(
     fields: { employeeCode?: string | null; biometricsId?: string | null },
     exceptUserId?: string,

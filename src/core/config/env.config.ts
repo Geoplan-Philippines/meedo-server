@@ -40,6 +40,18 @@ const schema = z.object({
   HIKVISION_HOST: z.string().optional(),
   HIKVISION_USERNAME: z.string().optional(),
   HIKVISION_PASSWORD: z.string().optional(),
+
+  // Google OAuth2 for social sign-in. Optional; Google button is hidden when absent.
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+
+  // Client app origin used to build accept links in invitation emails.
+  // If absent, invites are still created but no email is sent.
+  CLIENT_URL: z.string().optional(),
+
+  // Resend email provider. All three must be set to send invitation emails.
+  RESEND_API_KEY: z.string().optional(),
+  MAIL_FROM: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);

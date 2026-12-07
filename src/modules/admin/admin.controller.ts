@@ -1,35 +1,90 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Param,
   Patch,
   Post,
+  Req,
+  UnauthorizedException,
 } from '@nestjs/common';
+import type { Request } from 'express';
 
-import { OrgRoles, Session } from '@thallesp/nestjs-better-auth';
+import { OrgRoles, Public, Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
 
 import { AdminService } from './admin.service';
-import { OnboardMemberDTO } from './dto/onboard-member.dto';
+import { InviteMemberDTO } from './dto/invite-member.dto';
+import { SetPasswordDTO } from './dto/set-password.dto';
 import { UpdateMemberDTO } from './dto/update-member.dto';
 
 @Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
-  @Post('onboard-member')
+  // ---------------------------------------------------------------------------
+  // Invite & invitation management
+  // ---------------------------------------------------------------------------
+
+  @Post('invite-member')
   @OrgRoles(['owner', 'admin'])
-  onboardMember(
-    @Body() body: OnboardMemberDTO,
+  inviteMember(
+    @Body() body: InviteMemberDTO,
     @Session() session: UserSession,
   ) {
-    return this.adminService.onboardMember(
-      body,
-      this.getActiveOrganizationId(session),
-    );
+    const organizationId = this.getActiveOrganizationId(session);
+    const inviterId = this.getUserId(session);
+    return this.adminService.inviteMember(body, organizationId, inviterId);
   }
+
+  @Get('invitations')
+  @OrgRoles(['owner', 'admin'])
+  listInvitations(@Session() session: UserSession) {
+    return this.adminService.listInvitations(this.getActiveOrganizationId(session));
+  }
+
+  @Delete('invitations/:invitationId')
+  @OrgRoles(['owner', 'admin'])
+  cancelInvitation(
+    @Param('invitationId') invitationId: string,
+    @Session() session: UserSession,
+  ) {
+    return this.adminService.cancelInvitation(invitationId, this.getActiveOrganizationId(session));
+  }
+
+  @Public()
+  @Get('invitations/:invitationId/details')
+  getInvitationDetails(@Param('invitationId') invitationId: string) {
+    return this.adminService.getInvitationDetails(invitationId);
+  }
+
+  @Public()
+  @Get('invitations/:invitationId/preview')
+  getInvitationPreview(@Param('invitationId') invitationId: string) {
+    return this.adminService.getInvitationPreview(invitationId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Password management (any authenticated user)
+  // ---------------------------------------------------------------------------
+
+  @Patch('account/password')
+  async setPassword(
+    @Body() body: SetPasswordDTO,
+    @Session() session: UserSession,
+    @Req() request: Request,
+  ) {
+    if (!session?.user?.id) {
+      throw new UnauthorizedException('Sign in first.');
+    }
+    return this.adminService.setPassword(body, request.headers);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Member management
+  // ---------------------------------------------------------------------------
 
   @Get('members/:memberId')
   @OrgRoles(['owner', 'admin'])
@@ -57,11 +112,21 @@ export class AdminController {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+
   private getActiveOrganizationId(session: UserSession): string {
-    const { activeOrganizationId } = session.session;
+    const { activeOrganizationId } = session.session as { activeOrganizationId?: string };
     if (!activeOrganizationId) {
       throw new ForbiddenException('No active organization selected');
     }
     return activeOrganizationId;
+  }
+
+  private getUserId(session: UserSession): string {
+    const id = session.user?.id;
+    if (!id) throw new ForbiddenException('User ID not found in session');
+    return id as string;
   }
 }

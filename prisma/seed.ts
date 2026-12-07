@@ -228,10 +228,15 @@ function addUtcDays(date: string, days: number): string {
 async function seedOrgUser(organizationId: string, seed: UserSeed): Promise<SeededUser> {
   let user = await prisma.user.findUnique({ where: { email: seed.email } });
   if (!user) {
-    await auth.api.signUpEmail({
-      body: { email: seed.email, password: seed.password, name: seed.name },
+    // Bypass auth.api.signUpEmail (blocked by disableSignUp:true); create directly.
+    user = await prisma.user.create({
+      data: {
+        id: stableId(`user:${seed.email}`),
+        email: seed.email,
+        name: seed.name,
+        emailVerified: true,
+      },
     });
-    user = await prisma.user.findUniqueOrThrow({ where: { email: seed.email } });
   }
 
   user = await prisma.user.update({
