@@ -24,7 +24,7 @@ export class OrganizationSettingsController {
   constructor(private readonly orgService: OrganizationSettingsService) {}
 
   @Get()
-  @OrgRoles(['owner', 'admin'])
+  @OrgRoles(['owner', 'admin', 'member'])
   getOrganization(@Session() session: UserSession) {
     return this.orgService.getOrganization(getActiveOrganizationId(session));
   }
