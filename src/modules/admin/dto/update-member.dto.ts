@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -44,4 +45,9 @@ export class UpdateMemberDTO {
   @IsOptional()
   @IsUUID()
   weeklyScheduleId?: string | null;
+
+  /** Role change; only 'admin' and 'member' are assignable here. */
+  @IsOptional()
+  @IsIn(['admin', 'member'])
+  role?: 'admin' | 'member';
 }

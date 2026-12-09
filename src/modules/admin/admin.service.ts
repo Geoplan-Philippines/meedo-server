@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   GoneException,
   Injectable,
   Logger,
@@ -323,6 +324,7 @@ export class AdminService {
     memberId: string,
     dto: UpdateMemberDTO,
     organizationId: string,
+    callerId: string,
   ) {
     const member = await prisma.member.findFirst({
       where: { id: memberId, organizationId },
@@ -336,6 +338,15 @@ export class AdminService {
 
     if (!member) {
       throw new NotFoundException('Organization member not found');
+    }
+
+    if (dto.role !== undefined) {
+      if (member.userId === callerId) {
+        throw new ForbiddenException('You cannot change your own role');
+      }
+      if (member.role === 'owner') {
+        throw new ForbiddenException('The owner role cannot be changed');
+      }
     }
 
     const name = dto.name?.trim();
@@ -410,6 +421,13 @@ export class AdminService {
             update: { weeklyScheduleId: dto.weeklyScheduleId },
           });
         }
+      }
+
+      if (dto.role !== undefined) {
+        await transaction.member.update({
+          where: { id: memberId },
+          data: { role: dto.role },
+        });
       }
     });
 

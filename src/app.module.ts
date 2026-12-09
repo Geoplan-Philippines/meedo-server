@@ -23,6 +23,7 @@ import { StatusesModule } from './modules/settings/statuses/statuses.module';
 import { TeamsModule } from './modules/settings/teams/teams.module';
 import { MembersModule } from './modules/settings/members/members.module';
 import { AttendanceSettingsModule } from './modules/settings/attendance/attendance-settings.module';
+import { OrganizationSettingsModule } from './modules/settings/organization/organization.module';
 import { TicketsModule } from './modules/tickets/tickets.module';
 import { SlaPoliciesModule } from './modules/sla/sla-policies.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
@@ -46,6 +47,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     TeamsModule,
     MembersModule,
     AttendanceSettingsModule,
+    OrganizationSettingsModule,
     TicketsModule,
     SlaPoliciesModule,
     AttendanceModule,

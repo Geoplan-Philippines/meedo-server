@@ -109,6 +109,7 @@ export class AdminController {
       memberId,
       body,
       this.getActiveOrganizationId(session),
+      this.getUserId(session),
     );
   }
 
