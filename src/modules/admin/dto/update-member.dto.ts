@@ -1,11 +1,13 @@
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 import { trimString } from './member-field.transforms';
@@ -22,9 +24,10 @@ export class UpdateMemberDTO {
   @IsEmail()
   email?: string;
 
-  @IsOptional()
+  @ValidateIf((o) => o.employeeCode !== undefined)
   @Transform(trimString)
   @IsString()
+  @IsNotEmpty({ message: 'Employee code is required' })
   @MaxLength(MEMBER_CODE_MAX_LENGTH)
   employeeCode?: string;
 
