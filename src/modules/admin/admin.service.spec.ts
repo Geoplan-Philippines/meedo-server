@@ -51,11 +51,13 @@ const mockEnv: {
   APP_URL: string;
   RESEND_API_KEY: string | undefined;
   MAIL_FROM: string | undefined;
+  RESEND_INVITE_TEMPLATE_ID: string | undefined;
 } = {
   CLIENT_URL: 'http://localhost:4200',
   APP_URL: 'http://localhost:8000',
   RESEND_API_KEY: 're_test_key',
   MAIL_FROM: 'Meedo <no-reply@geoplanph.com>',
+  RESEND_INVITE_TEMPLATE_ID: undefined,
 };
 
 jest.mock('../../core/config/env.config', () => ({
@@ -123,6 +125,7 @@ describe('AdminService', () => {
     mockEnv.APP_URL = 'http://localhost:8000';
     mockEnv.RESEND_API_KEY = 're_test_key';
     mockEnv.MAIL_FROM = 'Meedo <no-reply@geoplanph.com>';
+    mockEnv.RESEND_INVITE_TEMPLATE_ID = undefined;
     mockPrisma.user.delete.mockResolvedValue(mockUser);
     mockPrisma.user.update.mockResolvedValue(mockUser);
     mockPrisma.user.findFirst.mockResolvedValue(null);

@@ -17,7 +17,12 @@ export interface MailResult {
 }
 
 function formatDate(date: Date): string {
-  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  return date.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'Asia/Manila',
+  });
 }
 
 function buildHtml(opts: SendInvitationEmailOptions): string {
@@ -102,16 +107,38 @@ export class MailService {
     }
 
     const resend = new Resend(env.RESEND_API_KEY);
+    const role = opts.role.charAt(0).toUpperCase() + opts.role.slice(1);
 
     try {
-      const { error } = await resend.emails.send({
-        from: env.MAIL_FROM,
-        to: opts.to,
-        subject: `You've been invited to join ${opts.organizationName} on Meedo`,
-        html: buildHtml(opts),
-        text: buildText(opts),
-      });
+      let result: Awaited<ReturnType<typeof resend.emails.send>>;
 
+      if (env.RESEND_INVITE_TEMPLATE_ID) {
+        result = await (resend.emails.send as (p: unknown) => ReturnType<typeof resend.emails.send>)({
+          from: env.MAIL_FROM,
+          to: opts.to,
+          template: {
+            id: env.RESEND_INVITE_TEMPLATE_ID,
+            variables: {
+              inviterName: opts.inviterName,
+              organizationName: opts.organizationName,
+              role,
+              acceptUrl: opts.acceptUrl,
+              expiresAt: formatDate(opts.expiresAt),
+              recipientEmail: opts.to,
+            },
+          },
+        });
+      } else {
+        result = await resend.emails.send({
+          from: env.MAIL_FROM,
+          to: opts.to,
+          subject: `You've been invited to join ${opts.organizationName} on Meedo`,
+          html: buildHtml(opts),
+          text: buildText(opts),
+        });
+      }
+
+      const { error } = result;
       if (error) {
         this.logger.warn(`Invitation email to ${opts.to} failed: ${error.message}`);
         return { sent: false, error: error.message };

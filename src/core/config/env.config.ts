@@ -52,6 +52,8 @@ const schema = z.object({
   // Resend email provider. All three must be set to send invitation emails.
   RESEND_API_KEY: z.string().optional(),
   MAIL_FROM: z.string().optional(),
+  // When set, invites are sent via the hosted Resend template instead of inline HTML.
+  RESEND_INVITE_TEMPLATE_ID: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);
