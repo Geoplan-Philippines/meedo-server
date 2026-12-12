@@ -28,6 +28,7 @@ import { TicketsModule } from './modules/tickets/tickets.module';
 import { SlaPoliciesModule } from './modules/sla/sla-policies.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { AuditLogModule } from './modules/audit-log/audit-log.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     SlaPoliciesModule,
     AttendanceModule,
     NotificationsModule,
+    AuditLogModule,
   ],
   controllers: [AppController],
   providers: [

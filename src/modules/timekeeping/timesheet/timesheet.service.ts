@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { Prisma, TimesheetAuditAction, TimesheetEntryStatus, TimesheetWorkType } from '@prisma/client';
+import { AuditAction, AuditModule, Prisma, TimesheetEntryStatus, TimesheetWorkType } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { NOTIFICATION_TYPES, NotificationType } from '../../notifications/notification.types';
@@ -104,21 +104,12 @@ const TIMESHEET_PERIOD_LOCK_INCLUDE = {
 
 const TIMESHEET_AUDIT_LOG_INCLUDE = {
   actor: { select: { id: true, role: true, user: { select: { id: true, name: true, email: true } } } },
-  targetUser: { select: { id: true, name: true, email: true } },
-  timesheetEntry: {
-    select: {
-      id: true,
-      workDate: true,
-      hours: true,
-      status: true,
-      project: { select: { id: true, workOrderNumber: true, customerName: true, client: { select: { customerName: true } } } },
-    },
-  },
-} satisfies Prisma.TimesheetAuditLogInclude;
+  employee: { select: { id: true, name: true, email: true } },
+} satisfies Prisma.AuditLogInclude;
 
 type TimesheetEntryWithRelations = Prisma.TimesheetEntryGetPayload<{ include: typeof TIMESHEET_ENTRY_INCLUDE }>;
 type TimesheetSummaryEntry = Prisma.TimesheetEntryGetPayload<{ include: typeof TIMESHEET_SUMMARY_ENTRY_INCLUDE }>;
-type TimesheetAuditLogWithRelations = Prisma.TimesheetAuditLogGetPayload<{ include: typeof TIMESHEET_AUDIT_LOG_INCLUDE }>;
+type TimesheetAuditLogWithRelations = Prisma.AuditLogGetPayload<{ include: typeof TIMESHEET_AUDIT_LOG_INCLUDE }>;
 
 interface TimesheetExportResult {
   buffer: Buffer;
@@ -194,7 +185,7 @@ export class TimesheetService {
         isOvertime: dto.isOvertime ?? false, isNightDifferential: dto.isNightDifferential ?? false,
         status: TimesheetEntryStatus.DRAFT,
       }, include: TIMESHEET_ENTRY_INCLUDE });
-      await tx.timesheetAuditLog.create({ data: { organizationId, actorMemberId: member.id, targetUserId: userId!, timesheetEntryId: entry.id, action: TimesheetAuditAction.CREATED, after: toJson(entry) } });
+      await tx.auditLog.create({ data: { organizationId, module: AuditModule.TIMESHEET, action: AuditAction.ENTRY_CREATED, description: 'Timesheet entry created', actorMemberId: member.id, employeeId: userId!, entityType: 'timesheet_entry', entityId: entry.id } });
       return entry;
     });
   }
@@ -225,7 +216,7 @@ export class TimesheetService {
         ...(dto.isNightDifferential !== undefined ? { isNightDifferential: dto.isNightDifferential } : {}),
         ...(existing.status === TimesheetEntryStatus.REJECTED ? { status: TimesheetEntryStatus.DRAFT, rejectedAt: null, rejectedByMemberId: null, rejectionReason: null } : {}),
       }, include: TIMESHEET_ENTRY_INCLUDE });
-      await tx.timesheetAuditLog.create({ data: { organizationId, actorMemberId: member.id, targetUserId: existing.userId, timesheetEntryId: entry.id, action: TimesheetAuditAction.UPDATED, before: toJson(existing), after: toJson(entry) } });
+      await tx.auditLog.create({ data: { organizationId, module: AuditModule.TIMESHEET, action: AuditAction.ENTRY_UPDATED, description: 'Timesheet entry updated', actorMemberId: member.id, employeeId: existing.userId, entityType: 'timesheet_entry', entityId: entry.id } });
       return entry;
     });
     if (admin && existing.userId !== userId && existing.status === TimesheetEntryStatus.SUBMITTED) await this.notifyTimesheet(NOTIFICATION_TYPES.timesheetEditedByAdmin, [updated], organizationId, userId!);
@@ -245,14 +236,16 @@ export class TimesheetService {
     await this.ensureDateNotLocked(organizationId, existing.workDate);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.timesheetAuditLog.create({
+      await tx.auditLog.create({
         data: {
           organizationId,
+          module: AuditModule.TIMESHEET,
+          action: AuditAction.ENTRY_DELETED,
+          description: 'Timesheet entry deleted',
           actorMemberId: member.id,
-          targetUserId: userId!,
-          timesheetEntryId: existing.id,
-          action: TimesheetAuditAction.DELETED,
-          before: toJson(existing),
+          employeeId: userId!,
+          entityType: 'timesheet_entry',
+          entityId: existing.id,
         },
       });
 
@@ -292,15 +285,16 @@ export class TimesheetService {
         data: { status: TimesheetEntryStatus.SUBMITTED, submittedAt },
       });
 
-      await tx.timesheetAuditLog.createMany({
+      await tx.auditLog.createMany({
         data: entries.map((entry) => ({
           organizationId,
+          module: AuditModule.TIMESHEET,
+          action: AuditAction.SUBMITTED,
+          description: 'Timesheet entry submitted',
           actorMemberId: member.id,
-          targetUserId: userId!,
-          timesheetEntryId: entry.id,
-          action: TimesheetAuditAction.SUBMITTED,
-          before: toJson(entry),
-          after: toJson({ ...entry, status: TimesheetEntryStatus.SUBMITTED, submittedAt }),
+          employeeId: userId!,
+          entityType: 'timesheet_entry',
+          entityId: entry.id,
         })),
       });
 
@@ -438,24 +432,16 @@ export class TimesheetService {
         },
       });
 
-      await tx.timesheetAuditLog.createMany({
+      await tx.auditLog.createMany({
         data: approvableEntries.map((entry) => ({
           organizationId,
+          module: AuditModule.TIMESHEET,
+          action: AuditAction.APPROVED,
+          description: 'Timesheet entry approved',
           actorMemberId: member.id,
-          targetUserId: entry.userId,
-          timesheetEntryId: entry.id,
-          action: TimesheetAuditAction.APPROVED,
-          before: toJson(entry),
-          after: toJson({
-            ...entry,
-            status: TimesheetEntryStatus.APPROVED,
-            approvedAt,
-            approvedByMemberId: member.id,
-            selfApproval: entry.userId === userId,
-            rejectedAt: null,
-            rejectedByMemberId: null,
-            rejectionReason: null,
-          }),
+          employeeId: entry.userId,
+          entityType: 'timesheet_entry',
+          entityId: entry.id,
         })),
       });
 
@@ -510,23 +496,17 @@ export class TimesheetService {
         },
       });
 
-      await tx.timesheetAuditLog.createMany({
+      await tx.auditLog.createMany({
         data: rejectableEntries.map((entry) => ({
           organizationId,
+          module: AuditModule.TIMESHEET,
+          action: AuditAction.REJECTED,
+          description: 'Timesheet entry rejected',
           actorMemberId: member.id,
-          targetUserId: entry.userId,
-          timesheetEntryId: entry.id,
-          action: TimesheetAuditAction.REJECTED,
-          before: toJson(entry),
-          after: toJson({
-            ...entry,
-            status: TimesheetEntryStatus.REJECTED,
-            rejectedAt,
-            rejectedByMemberId: member.id,
-            rejectionReason: reason,
-            approvedAt: null,
-            approvedByMemberId: null,
-          }),
+          employeeId: entry.userId,
+          entityType: 'timesheet_entry',
+          entityId: entry.id,
+          changes: { reason: { from: null, to: reason } } as Prisma.InputJsonValue,
         })),
       });
 
@@ -590,17 +570,13 @@ export class TimesheetService {
       isLocked: lock?.isLocked ?? false,
     });
 
-    await this.prisma.timesheetAuditLog.create({
+    await this.prisma.auditLog.create({
       data: {
         organizationId,
+        module: AuditModule.TIMESHEET,
+        action: AuditAction.EXPORTED,
+        description: 'Timesheet exported',
         actorMemberId: member.id,
-        action: TimesheetAuditAction.EXPORTED,
-        after: toJson({
-          periodStart: start,
-          periodEnd: end,
-          filters: query,
-          rowCount: entries.length,
-        }),
       },
     });
 
@@ -709,13 +685,13 @@ export class TimesheetService {
         include: TIMESHEET_PERIOD_LOCK_INCLUDE,
       });
 
-      await tx.timesheetAuditLog.create({
+      await tx.auditLog.create({
         data: {
           organizationId,
+          module: AuditModule.TIMESHEET,
+          action: AuditAction.WEEK_LOCKED,
+          description: 'Timesheet period locked',
           actorMemberId: member.id,
-          action: TimesheetAuditAction.LOCKED_PERIOD,
-          before: existing ? toJson(existing) : undefined,
-          after: toJson(lock),
         },
       });
 
@@ -778,13 +754,14 @@ export class TimesheetService {
         include: TIMESHEET_PERIOD_LOCK_INCLUDE,
       });
 
-      await tx.timesheetAuditLog.create({
+      await tx.auditLog.create({
         data: {
           organizationId,
+          module: AuditModule.TIMESHEET,
+          action: AuditAction.WEEK_UNLOCKED,
+          description: 'Timesheet period unlocked',
           actorMemberId: member.id,
-          action: TimesheetAuditAction.UNLOCKED_PERIOD,
-          before: existing ? toJson(existing) : undefined,
-          after: toJson(lock),
+          changes: { reason: { from: null, to: reason } } as Prisma.InputJsonValue,
         },
       });
 
@@ -801,42 +778,29 @@ export class TimesheetService {
     this.ensureAdminMember(member.role);
 
     const { page, limit } = query;
-    const where: Prisma.TimesheetAuditLogWhereInput = {
+    const where: Prisma.AuditLogWhereInput = {
       organizationId,
-      ...(query.action ? { action: query.action } : {}),
-      ...(query.targetUserId ? { targetUserId: query.targetUserId } : {}),
-      ...(query.timesheetEntryId ? { timesheetEntryId: query.timesheetEntryId } : {}),
+      module: AuditModule.TIMESHEET,
+      ...(query.employeeId ? { employeeId: query.employeeId } : {}),
     };
 
     if (query.periodStart || query.periodEnd) {
       if (!query.periodStart || !query.periodEnd) {
         throw new BadRequestException('Both periodStart and periodEnd are required when filtering audit logs by period.');
       }
-
       const { start, end } = parsePeriodRange(query.periodStart, query.periodEnd);
-      const logs = await this.prisma.timesheetAuditLog.findMany({
-        where,
-        include: TIMESHEET_AUDIT_LOG_INCLUDE,
-        orderBy: { createdAt: 'desc' },
-      });
-      const filtered = logs.filter((log) => auditLogMatchesPeriod(log, start, end));
-      const offset = (page - 1) * limit;
-
-      return {
-        data: filtered.slice(offset, offset + limit),
-        meta: buildPaginationMeta(filtered.length, page, limit),
-      };
+      where.createdAt = { gte: start, lte: endOfDate(end) };
     }
 
     const [logs, total] = await Promise.all([
-      this.prisma.timesheetAuditLog.findMany({
+      this.prisma.auditLog.findMany({
         where,
         include: TIMESHEET_AUDIT_LOG_INCLUDE,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { createdAt: 'desc' },
       }),
-      this.prisma.timesheetAuditLog.count({ where }),
+      this.prisma.auditLog.count({ where }),
     ]);
 
     return { data: logs, meta: buildPaginationMeta(total, page, limit) };
@@ -1317,25 +1281,6 @@ function toJson(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
 
-function auditLogMatchesPeriod(log: TimesheetAuditLogWithRelations, periodStart: Date, periodEnd: Date): boolean {
-  const snapshots = [log.after, log.before];
-  return snapshots.some((snapshot) => {
-    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return false;
-    const value = snapshot as Record<string, unknown>;
-    const workDate = value['workDate'];
-    if (typeof workDate === 'string' || workDate instanceof Date) {
-      const date = new Date(workDate);
-      if (!Number.isNaN(date.getTime()) && date >= periodStart && date <= periodEnd) return true;
-    }
-    return dateValueMatches(value['periodStart'], periodStart) && dateValueMatches(value['periodEnd'], periodEnd);
-  });
-}
-
-function dateValueMatches(value: unknown, expected: Date): boolean {
-  if (typeof value !== 'string' && !(value instanceof Date)) return false;
-  const date = new Date(value);
-  return !Number.isNaN(date.getTime()) && toDateInputValue(date) === toDateInputValue(expected);
-}
 
 function buildTimesheetSummary(
   entries: TimesheetSummaryEntry[],

@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { PrismaService } from '../../../core/database/prisma.service';
-import { MEMBER_LIST_SELECT, MembersService } from './members.service';
+import { memberListSelect, MembersService } from './members.service';
 
 const prisma = {
   member: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn() },
@@ -14,7 +14,7 @@ const row = {
   userId: 'user-1',
   role: 'member',
   createdAt: new Date('2026-01-01'),
-  user: { id: 'user-1', name: 'Ada', email: 'ada@example.com', image: null },
+  user: { id: 'user-1', name: 'Ada', email: 'ada@example.com', image: null, teamMembers: [] },
 };
 
 describe('MembersService.listMembers', () => {
@@ -37,7 +37,7 @@ describe('MembersService.listMembers', () => {
     expect(result).toEqual({ data: [row], meta: { total: 31, page: 2, limit: 10, lastPage: 4 } });
     expect(prisma.member.findMany).toHaveBeenCalledWith({
       where: { organizationId: 'org-1' },
-      select: MEMBER_LIST_SELECT,
+      select: memberListSelect('org-1'),
       orderBy: [{ user: { name: { sort: 'asc', nulls: 'last' } } }, { id: 'asc' }],
       skip: 10,
       take: 10,

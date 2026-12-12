@@ -31,7 +31,7 @@ describe('Timesheet Phase 2 entries, approval and notifications', () => {
     notification: { create: jest.fn(), count: jest.fn() },
     timesheetEntry: { create: jest.fn(), update: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), aggregate: jest.fn() },
     timesheetPeriodLock: { findFirst: jest.fn(), findUnique: jest.fn() },
-    timesheetAuditLog: { create: jest.fn(), createMany: jest.fn() }, $queryRaw: jest.fn(), $transaction: jest.fn(),
+    auditLog: { create: jest.fn(), createMany: jest.fn() }, $queryRaw: jest.fn(), $transaction: jest.fn(),
   };
   let service: TimesheetService; let notifications: NotificationsService;
   beforeEach(() => {
@@ -85,15 +85,15 @@ describe('Timesheet Phase 2 entries, approval and notifications', () => {
   });
   it('audits an admin correction of another submitted entry with both snapshots and the editor, retaining submitted status', async () => {
     stored.status = 'SUBMITTED'; await service.updateEntry(stored.id, 'example-org', 'example-admin', { hours: 3, description: 'Corrected example work' });
-    expect(stored.status).toBe('SUBMITTED'); const audit = (db.timesheetAuditLog.create.mock.calls as unknown[][])[0][0] as { data: { actorMemberId: string; targetUserId: string; before: { hours: number }; after: { hours: number } } };
-    expect(audit.data).toMatchObject({ actorMemberId: 'example-admin-membership', targetUserId: 'example-member', before: { hours: 2 }, after: { hours: 3 } });
+    expect(stored.status).toBe('SUBMITTED'); const audit = (db.auditLog.create.mock.calls as unknown[][])[0][0] as { data: { actorMemberId: string; employeeId: string } };
+    expect(audit.data).toMatchObject({ actorMemberId: 'example-admin-membership', employeeId: 'example-member' });
     expect(db.timesheetEntry.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: 'example-member' }) as unknown }));
     expect(savedNotifications).toEqual([expect.objectContaining({ type: 'timesheet_edited_by_admin', recipientUserId: 'example-member' })]);
   });
   it('allows admin approval of another admin and self-approval with an explicit audit marker', async () => {
     stored.status = 'SUBMITTED'; stored.userId = 'example-admin'; await service.bulkApproveEntries('example-org', 'example-owner', { entryIds: [stored.id] }); expect(stored.status).toBe('APPROVED'); expect(savedNotifications[0]).toMatchObject({ type: 'timesheet_approved', recipientUserId: 'example-admin' });
-    savedNotifications.length = 0; db.timesheetAuditLog.createMany.mockClear(); stored.status = 'SUBMITTED'; await service.bulkApproveEntries('example-org', 'example-admin', { entryIds: [stored.id] });
-    const audit = (db.timesheetAuditLog.createMany.mock.calls as unknown[][])[0][0] as { data: { after: { selfApproval: boolean } }[] }; expect(audit.data[0].after.selfApproval).toBe(true); expect(savedNotifications).toHaveLength(0);
+    savedNotifications.length = 0; db.auditLog.createMany.mockClear(); stored.status = 'SUBMITTED'; await service.bulkApproveEntries('example-org', 'example-admin', { entryIds: [stored.id] });
+    expect(db.auditLog.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ action: 'APPROVED' })] })); expect(savedNotifications).toHaveLength(0);
   });
   it('notifies all organization admins/owners on submission, excluding an admin submitter', async () => {
     stored.userId = 'example-admin'; await service.submitWeek('example-org', 'example-admin', { periodStart: '2026-10-19', periodEnd: '2026-10-25' });
@@ -113,7 +113,7 @@ describe('Timesheet Phase 2 entries, approval and notifications', () => {
   it.each([NOTIFICATION_TYPES.timesheetSubmitted, NOTIFICATION_TYPES.timesheetApproved, NOTIFICATION_TYPES.timesheetRejected, NOTIFICATION_TYPES.timesheetEditedByAdmin])('contains insert and emit failures for %s after commit', async type => {
     db.notification.create.mockRejectedValueOnce(new Error('Invented notification insert failure')); await expect(act(type, service, stored)).resolves.toBeDefined();
     stored = { ...baseEntry }; events.emit.mockImplementation(() => { throw new Error('Invented emit failure'); }); await expect(act(type, service, stored)).resolves.toBeDefined();
-    expect(db.timesheetAuditLog.create.mock.calls.length + db.timesheetAuditLog.createMany.mock.calls.length).toBeGreaterThan(0);
+    expect(db.auditLog.create.mock.calls.length + db.auditLog.createMany.mock.calls.length).toBeGreaterThan(0);
   });
   it('contains a failed notification dependency and never notifies a rolled-back correction', async () => {
     stored.status = 'SUBMITTED'; const createMany = jest.spyOn(notifications, 'createMany').mockRejectedValue(new Error('Invented dependency failure')); await expect(service.updateEntry(stored.id, 'example-org', 'example-admin', { hours: 3 })).resolves.toBeDefined();

@@ -6,26 +6,35 @@ import { PaginatedResponse } from '../../../common/responses/paginated-api.respo
 import { containsInsensitive, pageArgs, termSearchWhere, toPage } from '../../../common/utils/pagination.util';
 import { GetMembersQueryDTO } from './dto/get-members-query.dto';
 
-export const MEMBER_LIST_SELECT = {
-  id: true,
-  organizationId: true,
-  userId: true,
-  role: true,
-  createdAt: true,
-  user: { select: { id: true, name: true, email: true, image: true } },
-} satisfies Prisma.MemberSelect;
+export function memberListSelect(organizationId: string) {
+  return {
+    id: true,
+    organizationId: true,
+    userId: true,
+    role: true,
+    createdAt: true,
+    user: {
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        image: true,
+        teamMembers: {
+          where: { team: { organizationId } },
+          select: { team: { select: { id: true, name: true } } },
+          orderBy: { team: { name: 'asc' as const } },
+        },
+      },
+    },
+  } satisfies Prisma.MemberSelect;
+}
 
-export type MemberListRow = Prisma.MemberGetPayload<{ select: typeof MEMBER_LIST_SELECT }>;
+export type MemberListRow = Prisma.MemberGetPayload<{ select: ReturnType<typeof memberListSelect> }>;
 
 @Injectable()
 export class MembersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /**
-   * One page of the organization's members, for the users list and the
-   * assignee pickers. Any member of the organization may read it (the same
-   * people Better Auth's full-organization call already exposed).
-   */
   async listMembers(query: GetMembersQueryDTO, organizationId: string, userId?: string): Promise<PaginatedResponse<MemberListRow>> {
     await this.assertMember(organizationId, userId);
     const where: Prisma.MemberWhereInput = {
@@ -41,7 +50,7 @@ export class MembersService {
     const [data, total] = await Promise.all([
       this.prisma.member.findMany({
         where,
-        select: MEMBER_LIST_SELECT,
+        select: memberListSelect(organizationId),
         orderBy: [memberOrderBy(query), { id: 'asc' }],
         ...pageArgs(query),
       }),
@@ -65,7 +74,6 @@ function memberOrderBy(query: GetMembersQueryDTO): Prisma.MemberOrderByWithRelat
   const order = query.sortOrder ?? (field === 'createdAt' ? 'desc' : 'asc');
   switch (field) {
     case 'name':
-      // Members without a name sort after named ones, in either direction.
       return { user: { name: { sort: order, nulls: 'last' } } };
     case 'email':
       return { user: { email: order } };

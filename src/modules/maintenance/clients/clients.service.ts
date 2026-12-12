@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { projectVisibility, visibleProjects } from '../projects/project-visibility';
 import { CreateClientDTO } from './dto/create-client.dto';
 import { APPTIVO_SOURCE_FILTER, isApptivoSource } from '../projects/utils/apptivo-source';
-import { MaintenanceAuditEntity, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { env } from '../../../core/config/env.config';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PaginatedResponse, PaginationMeta, buildPaginationMeta } from 'src/common/responses/paginated-api.response';
@@ -266,7 +266,7 @@ export class ClientsService {
         await tx.client.update({ where: { id }, data: { displayName: changes.displayName.to as string | null } });
         await recordMaintenanceAudit(tx, {
           organizationId,
-          entityType: MaintenanceAuditEntity.CLIENT,
+          entityType: 'client',
           entityId: id,
           actorMemberId,
           changes,

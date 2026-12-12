@@ -3,7 +3,7 @@ import { BadRequestException, ForbiddenException, RequestMethod } from '@nestjs/
 import { METHOD_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { MaintenanceAuditEntity } from '@prisma/client';
+import { AuditAction } from '@prisma/client';
 
 import { PrismaService } from '../../core/database/prisma.service';
 import { ProjectsService } from './projects/projects.service';
@@ -53,7 +53,7 @@ const prisma = {
   member: { findUnique: jest.fn() },
   project: { findFirst: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), groupBy: jest.fn() },
   client: { findFirst: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn() },
-  maintenanceAuditLog: { create: jest.fn() },
+  auditLog: { create: jest.fn() },
   $transaction: jest.fn(),
 };
 
@@ -86,7 +86,7 @@ describe('Admin edits of projects and clients', () => {
   const expectNoWrites = () => {
     expect(prisma.project.update).not.toHaveBeenCalled();
     expect(prisma.client.update).not.toHaveBeenCalled();
-    expect(prisma.maintenanceAuditLog.create).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
   };
 
   describe('PATCH routes', () => {
@@ -133,14 +133,15 @@ describe('Admin edits of projects and clients', () => {
         where: { id: storedProject.id },
         data: { displayName: 'Denso RTLS Phase 1' },
       });
-      expect(prisma.maintenanceAuditLog.create).toHaveBeenCalledWith({
-        data: {
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
           organizationId: ORG,
-          entityType: MaintenanceAuditEntity.PROJECT,
+          action: AuditAction.PROJECT_FIELD_CHANGED,
+          entityType: 'project',
           entityId: storedProject.id,
           actorMemberId: 'member-admin',
           changes: { displayName: { from: null, to: 'Denso RTLS Phase 1' } },
-        },
+        }),
       });
     });
 
@@ -161,7 +162,7 @@ describe('Admin edits of projects and clients', () => {
         where: { id: storedProject.id },
         data: { clientId: 'client-2' },
       });
-      expect(prisma.maintenanceAuditLog.create).toHaveBeenCalledWith({
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           changes: { clientId: { from: 'client-1', to: 'client-2' } },
         }) as object,
@@ -195,9 +196,10 @@ describe('Admin edits of projects and clients', () => {
       await clients.updateClient(storedClient.id, { displayName: 'Denso' }, ORG, ADMIN_USER);
 
       expect(prisma.client.update).toHaveBeenCalledWith({ where: { id: storedClient.id }, data: { displayName: 'Denso' } });
-      expect(prisma.maintenanceAuditLog.create).toHaveBeenCalledWith({
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          entityType: MaintenanceAuditEntity.CLIENT,
+          action: AuditAction.CLIENT_FIELD_CHANGED,
+          entityType: 'client',
           actorMemberId: 'member-admin',
           changes: { displayName: { from: null, to: 'Denso' } },
         }) as object,

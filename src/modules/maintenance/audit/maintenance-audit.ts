@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { MaintenanceAuditEntity, Prisma } from '@prisma/client';
+import { AuditAction, AuditModule, Prisma } from '@prisma/client';
 import { isOrgAdminRole } from '../../../common/constants/org-roles.constants';
 
 /** { field: { from, to } } for each field whose value changed. */
@@ -38,18 +38,30 @@ export async function resolveAdminActor(
   return member.id;
 }
 
+export type MaintenanceEntityKind = 'project' | 'client';
+
 export async function recordMaintenanceAudit(
-  db: Pick<Prisma.TransactionClient, 'maintenanceAuditLog'>,
+  db: Pick<Prisma.TransactionClient, 'auditLog'>,
   params: {
     organizationId: string;
-    entityType: MaintenanceAuditEntity;
+    entityType: MaintenanceEntityKind;
     entityId: string;
     actorMemberId: string;
     changes: FieldChanges;
   },
 ): Promise<void> {
-  await db.maintenanceAuditLog.create({
-    data: { ...params, changes: params.changes as Prisma.InputJsonValue },
+  const action = params.entityType === 'project' ? AuditAction.PROJECT_FIELD_CHANGED : AuditAction.CLIENT_FIELD_CHANGED;
+  await db.auditLog.create({
+    data: {
+      organizationId: params.organizationId,
+      module: AuditModule.CLIENTS_AND_PROJECTS,
+      action,
+      description: `${params.entityType === 'project' ? 'Project' : 'Client'} field changed`,
+      actorMemberId: params.actorMemberId,
+      entityType: params.entityType,
+      entityId: params.entityId,
+      changes: params.changes as Prisma.InputJsonValue,
+    },
   });
 }
 
@@ -61,6 +73,6 @@ export const MAINTENANCE_AUDIT_SELECT = {
   changes: true,
   createdAt: true,
   actor: { select: { id: true, user: { select: { name: true, email: true } } } },
-} satisfies Prisma.MaintenanceAuditLogSelect;
+} satisfies Prisma.AuditLogSelect;
 
-export type MaintenanceAuditEntry = Prisma.MaintenanceAuditLogGetPayload<{ select: typeof MAINTENANCE_AUDIT_SELECT }>;
+export type MaintenanceAuditEntry = Prisma.AuditLogGetPayload<{ select: typeof MAINTENANCE_AUDIT_SELECT }>;

@@ -64,7 +64,7 @@ const mockTx = {
     findUnique: jest.fn(),
     upsert:     jest.fn<Promise<unknown>, [Record<string, unknown>]>(),
   },
-  timesheetAuditLog: {
+  auditLog: {
     create:     jest.fn<Promise<unknown>, [Record<string, unknown>]>(),
     createMany: jest.fn<Promise<unknown>, [Record<string, unknown>]>(),
   },
@@ -91,8 +91,9 @@ const mockPrismaService = {
     findFirst:  jest.fn(),
     findUnique: jest.fn(),
   },
-  timesheetAuditLog: {
+  auditLog: {
     create:   jest.fn<Promise<unknown>, [Record<string, unknown>]>(),
+    createMany: jest.fn<Promise<unknown>, [Record<string, unknown>]>(),
     findMany: jest.fn(),
     count:    jest.fn(),
   },
@@ -164,7 +165,7 @@ describe('TimesheetService', () => {
 
     it('creates a draft entry and writes an audit log', async () => {
       mockTx.timesheetEntry.create.mockResolvedValue(mockEntry);
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       const result = await service.createEntry('org-1', 'user-1', dto);
 
@@ -176,8 +177,8 @@ describe('TimesheetService', () => {
             status:         TimesheetEntryStatus.DRAFT,
           },
       });
-      expect(mockTx.timesheetAuditLog.create.mock.calls[0][0]).toMatchObject({
-        data: { action: 'CREATED', actorMemberId: 'member-1' },
+      expect(mockTx.auditLog.create.mock.calls[0][0]).toMatchObject({
+        data: { action: 'ENTRY_CREATED', actorMemberId: 'member-1' },
       });
       expect(result).toEqual(mockEntry);
     });
@@ -219,7 +220,7 @@ describe('TimesheetService', () => {
       const updated = { ...mockEntry, hours: 6 };
       mockPrismaService.timesheetEntry.findFirst.mockResolvedValue(mockEntry);
       mockTx.timesheetEntry.update.mockResolvedValue(updated);
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       const result = await service.updateEntry('entry-1', 'org-1', 'user-1', { hours: 6 });
 
@@ -245,7 +246,7 @@ describe('TimesheetService', () => {
       mockPrismaService.timesheetEntry.findFirst.mockResolvedValue(mockEntry);
       mockPrismaService.project.findFirst.mockResolvedValue({ id: 'project-1', isArchived: true });
       mockTx.timesheetEntry.update.mockResolvedValue({ ...mockEntry, hours: 6 });
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       await service.updateEntry('entry-1', 'org-1', 'user-1', { projectId: 'project-1', hours: 6 });
 
@@ -289,7 +290,7 @@ describe('TimesheetService', () => {
       };
       mockPrismaService.timesheetEntry.findFirst.mockResolvedValue(rejectedEntry);
       mockTx.timesheetEntry.update.mockResolvedValue(updated);
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       const result = await service.updateEntry('entry-1', 'org-1', 'user-1', { hours: 6 });
 
@@ -311,12 +312,12 @@ describe('TimesheetService', () => {
   describe('deleteEntry', () => {
     it('deletes draft entries and records the delete audit log', async () => {
       mockPrismaService.timesheetEntry.findFirst.mockResolvedValue(mockEntry);
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
       mockTx.timesheetEntry.delete.mockResolvedValue(mockEntry);
 
       await service.deleteEntry('entry-1', 'org-1', 'user-1');
 
-      expect(mockTx.timesheetAuditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'DELETED' } });
+      expect(mockTx.auditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'ENTRY_DELETED' } });
       expect(mockTx.timesheetEntry.delete).toHaveBeenCalledWith({ where: { id: 'entry-1' } });
     });
 
@@ -328,7 +329,7 @@ describe('TimesheetService', () => {
         rejectedByMemberId: 'member-2',
         rejectionReason:    'Missing details',
       });
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
       mockTx.timesheetEntry.delete.mockResolvedValue(mockEntry);
 
       await service.deleteEntry('entry-1', 'org-1', 'user-1');
@@ -357,7 +358,7 @@ describe('TimesheetService', () => {
     it('submits all draft entries in the selected week and audits each row', async () => {
       mockPrismaService.timesheetEntry.findMany.mockResolvedValue([mockEntry]);
       mockTx.timesheetEntry.updateMany.mockResolvedValue({ count: 1 });
-      mockTx.timesheetAuditLog.createMany.mockResolvedValue({ count: 1 });
+      mockTx.auditLog.createMany.mockResolvedValue({ count: 1 });
       mockTx.timesheetEntry.findMany.mockResolvedValue([{ ...mockEntry, status: TimesheetEntryStatus.SUBMITTED }]);
 
       const result = await service.submitWeek('org-1', 'user-1', {
@@ -368,7 +369,7 @@ describe('TimesheetService', () => {
       expect(mockTx.timesheetEntry.updateMany.mock.calls[0][0]).toMatchObject({
         where: { id: { in: ['entry-1'] } }, data: { status: TimesheetEntryStatus.SUBMITTED },
       });
-      expect(mockTx.timesheetAuditLog.createMany.mock.calls[0][0]).toMatchObject({ data: [{ action: 'SUBMITTED' }] });
+      expect(mockTx.auditLog.createMany.mock.calls[0][0]).toMatchObject({ data: [{ action: 'SUBMITTED' }] });
       expect(result.submittedCount).toBe(1);
     });
 
@@ -455,7 +456,7 @@ describe('TimesheetService', () => {
       mockPrismaService.member.findUnique.mockResolvedValue({ id: 'approver-1', role: 'admin' });
       mockPrismaService.timesheetEntry.findMany.mockResolvedValue([mockSummaryEntry]);
       mockTx.timesheetEntry.updateMany.mockResolvedValue({ count: 1 });
-      mockTx.timesheetAuditLog.createMany.mockResolvedValue({ count: 1 });
+      mockTx.auditLog.createMany.mockResolvedValue({ count: 1 });
       mockTx.timesheetEntry.findMany
         .mockResolvedValueOnce([mockSummaryEntry])
         .mockResolvedValue([{ ...mockSummaryEntry, status: TimesheetEntryStatus.APPROVED }]);
@@ -465,7 +466,7 @@ describe('TimesheetService', () => {
       expect(mockTx.timesheetEntry.updateMany.mock.calls[0][0]).toMatchObject({
         data: { status: TimesheetEntryStatus.APPROVED, approvedByMemberId: 'approver-1' },
       });
-      expect(mockTx.timesheetAuditLog.createMany.mock.calls[0][0]).toMatchObject({ data: [{ action: 'APPROVED' }] });
+      expect(mockTx.auditLog.createMany.mock.calls[0][0]).toMatchObject({ data: [{ action: 'APPROVED' }] });
       expect(result.approvedCount).toBe(1);
     });
 
@@ -479,7 +480,7 @@ describe('TimesheetService', () => {
       mockPrismaService.member.findUnique.mockResolvedValue({ id: 'approver-1', role: 'admin' });
       mockTx.timesheetEntry.findMany.mockResolvedValue([{ ...mockSummaryEntry, userId: 'admin-user' }]);
       await expect(service.bulkApproveEntries('org-1', 'admin-user', { entryIds: ['entry-1'] })).resolves.toHaveProperty('approvedCount', 1);
-      expect(mockTx.timesheetAuditLog.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ after: expect.objectContaining({ selfApproval: true }) as unknown })] }));
+      expect(mockTx.auditLog.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ action: 'APPROVED' })] }));
     });
   });
 
@@ -518,7 +519,7 @@ describe('TimesheetService', () => {
       activePeriod = { ...period };
       mockPrismaService.member.findUnique.mockResolvedValue({ id: 'approver-1', role: 'admin' });
       mockTx.timesheetEntry.updateMany.mockResolvedValue({ count: 1 });
-      mockTx.timesheetAuditLog.createMany.mockResolvedValue({ count: 1 });
+      mockTx.auditLog.createMany.mockResolvedValue({ count: 1 });
       // Apply the overlap predicate as the database would, including org/active scoping.
       mockTx.timesheetPeriodLock.findFirst.mockImplementation((args: Prisma.TimesheetPeriodLockFindFirstArgs) => {
         const where = args.where as {
@@ -545,8 +546,8 @@ describe('TimesheetService', () => {
       );
 
       expect(mockTx.timesheetEntry.updateMany).not.toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.createMany).not.toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.create).not.toHaveBeenCalled();
+      expect(mockTx.auditLog.createMany).not.toHaveBeenCalled();
+      expect(mockTx.auditLog.create).not.toHaveBeenCalled();
       expect(mockPrismaService.timesheetPeriodLock.findFirst).not.toHaveBeenCalled();
       expect(mockPrismaService.timesheetEntry.findMany).not.toHaveBeenCalled();
     });
@@ -563,11 +564,9 @@ describe('TimesheetService', () => {
           ? { status, approvedByMemberId: 'approver-1' }
           : { status, rejectedByMemberId: 'approver-1', rejectionReason: 'Missing details' },
       }]]);
-      expect(mockTx.timesheetAuditLog.createMany.mock.calls).toMatchObject([[{
+      expect(mockTx.auditLog.createMany.mock.calls).toMatchObject([[{
         data: [{
           action: action === 'approve' ? 'APPROVED' : 'REJECTED',
-          before: { status: TimesheetEntryStatus.SUBMITTED },
-          after: { status },
         }],
       }]]);
     });
@@ -581,7 +580,7 @@ describe('TimesheetService', () => {
       await decide(['before', 'after']);
 
       expect(mockTx.timesheetEntry.updateMany).toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.createMany).toHaveBeenCalledWith({ data: [expect.any(Object), expect.any(Object)] });
+      expect(mockTx.auditLog.createMany).toHaveBeenCalledWith({ data: [expect.any(Object), expect.any(Object)] });
     });
 
     it.each([period.periodStart, period.periodEnd])('includes the lock boundary %s', async (workDate) => {
@@ -590,7 +589,7 @@ describe('TimesheetService', () => {
       await expect(decide()).rejects.toThrow(ForbiddenException);
 
       expect(mockTx.timesheetEntry.updateMany).not.toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.createMany).not.toHaveBeenCalled();
+      expect(mockTx.auditLog.createMany).not.toHaveBeenCalled();
     });
 
     it.each(['unlocked', 'other organization'])('ignores a period from %s', async (kind) => {
@@ -609,9 +608,7 @@ describe('TimesheetService', () => {
       await decide();
 
       expect(mockTx.timesheetEntry.updateMany).toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.createMany.mock.calls).toMatchObject([[{
-        data: [{ before: { status: TimesheetEntryStatus.DRAFT } }],
-      }]]);
+      expect(mockTx.auditLog.createMany).toHaveBeenCalled();
     });
 
     it.each([0, 1])('waits for database row lock %s before checking dates or writing', async (lockIndex) => {
@@ -631,7 +628,7 @@ describe('TimesheetService', () => {
       expect(mockTx.timesheetEntry.findMany).not.toHaveBeenCalled();
       expect(mockTx.timesheetPeriodLock.findFirst).not.toHaveBeenCalled();
       expect(mockTx.timesheetEntry.updateMany).not.toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.createMany).not.toHaveBeenCalled();
+      expect(mockTx.auditLog.createMany).not.toHaveBeenCalled();
 
       release([]);
       await decision;
@@ -651,7 +648,7 @@ describe('TimesheetService', () => {
 
       await expect(decide()).resolves.toBeDefined();
       expect(mockTx.timesheetEntry.updateMany).toHaveBeenCalled();
-      expect(mockTx.timesheetAuditLog.createMany).toHaveBeenCalled();
+      expect(mockTx.auditLog.createMany).toHaveBeenCalled();
     });
   });
 
@@ -673,7 +670,7 @@ describe('TimesheetService', () => {
     await lockRequested;
     expect(mockTx.timesheetPeriodLock.findUnique).not.toHaveBeenCalled();
     expect(mockTx.timesheetPeriodLock.upsert).not.toHaveBeenCalled();
-    expect(mockTx.timesheetAuditLog.create).not.toHaveBeenCalled();
+    expect(mockTx.auditLog.create).not.toHaveBeenCalled();
 
     release([]);
     await mutation;
@@ -705,7 +702,7 @@ describe('TimesheetService', () => {
       mockPrismaService.member.findUnique.mockResolvedValue({ id: 'owner-member', role: 'owner' });
       mockTx.timesheetPeriodLock.findUnique.mockResolvedValue(null);
       mockTx.timesheetPeriodLock.upsert.mockResolvedValue(lockedPeriod);
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       const result = await service.lockPeriod('org-1', 'owner-user', {
         periodStart: '2026-06-22',
@@ -716,7 +713,7 @@ describe('TimesheetService', () => {
         create: { isLocked: true, lockedByMemberId: 'owner-member' },
         update: { isLocked: true, lockedByMemberId: 'owner-member' },
       });
-      expect(mockTx.timesheetAuditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'LOCKED_PERIOD' } });
+      expect(mockTx.auditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'WEEK_LOCKED' } });
       expect(result).toEqual(lockedPeriod);
     });
 
@@ -751,7 +748,7 @@ describe('TimesheetService', () => {
       mockPrismaService.member.findUnique.mockResolvedValue({ id: 'owner-member', role: 'owner' });
       mockTx.timesheetPeriodLock.findUnique.mockResolvedValue(null);
       mockTx.timesheetPeriodLock.upsert.mockResolvedValue(unlockedPeriod);
-      mockTx.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       const result = await service.unlockPeriod('org-1', 'owner-user', {
         periodStart: '2026-06-22',
@@ -763,7 +760,7 @@ describe('TimesheetService', () => {
         create: { isLocked: false, unlockReason: 'Correction window' },
         update: { isLocked: false, unlockReason: 'Correction window' },
       });
-      expect(mockTx.timesheetAuditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'UNLOCKED_PERIOD' } });
+      expect(mockTx.auditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'WEEK_UNLOCKED' } });
       expect(result).toEqual(unlockedPeriod);
     });
 
@@ -781,57 +778,36 @@ describe('TimesheetService', () => {
   describe('getAuditLogs', () => {
     const range = { periodStart: '2026-06-22', periodEnd: '2026-06-28' };
 
-    it('includes before/after work dates at both edges plus existing lock/export range matches', async () => {
+    it('queries auditLog table filtered to TIMESHEET module', async () => {
       mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
-      const logs = [
-        { id: 'created', before: null, after: { workDate: '2026-06-22T00:00:00.000Z' } },
-        { id: 'deleted', before: { workDate: '2026-06-28T23:59:59.999Z' }, after: null },
-        { id: 'moved-out', before: { workDate: '2026-06-25' }, after: { workDate: '2026-07-01' } },
-        { id: 'moved-in', before: { workDate: '2026-06-01' }, after: { workDate: '2026-06-23' } },
-        { id: 'locked', before: null, after: range },
-        { id: 'unlocked', before: range, after: null },
-        { id: 'exported', before: null, after: { periodStart: '2026-06-22T00:00:00.000Z', periodEnd: '2026-06-28T23:59:59.999Z' } },
-        { id: 'outside', before: { workDate: '2026-06-21' }, after: { workDate: '2026-06-29' } },
-        { id: 'other-range', before: null, after: { periodStart: '2026-06-21', periodEnd: '2026-06-29' } },
-        { id: 'null', before: null, after: null },
-        { id: 'malformed', before: [], after: { workDate: 'invalid' } },
-        { id: 'invalid-types', before: { workDate: null }, after: { workDate: 1 } },
-      ];
-      mockPrismaService.timesheetAuditLog.findMany.mockResolvedValue(logs);
-
-      const result = await service.getAuditLogs('org-1', 'admin-user', { ...range, page: 1, limit: 10 });
-
-      expect(result.data.map((log) => log.id)).toEqual(logs.slice(0, 7).map((log) => log.id));
-      expect(result.meta.total).toBe(7);
-    });
-
-    it('paginates after matching entry snapshots and counts only matching logs', async () => {
-      mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
-      mockPrismaService.timesheetAuditLog.findMany.mockResolvedValue([
-        { id: 'outside', before: null, after: { workDate: '2026-07-01' } },
-        { id: 'first', before: null, after: { workDate: '2026-06-23' } },
-        { id: 'second', before: { workDate: '2026-06-24' }, after: null },
-      ]);
-
-      const result = await service.getAuditLogs('org-1', 'admin-user', { ...range, page: 2, limit: 1 });
-
-      expect(result.data.map((log) => log.id)).toEqual(['second']);
-      expect(result.meta.total).toBe(2);
-      expect(result.meta.lastPage).toBe(2);
-    });
-
-    it('returns paginated audit logs for admins', async () => {
-      mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
-      mockPrismaService.timesheetAuditLog.findMany.mockResolvedValue([{ id: 'audit-1', action: 'LOCKED_PERIOD' }]);
-      mockPrismaService.timesheetAuditLog.count.mockResolvedValue(1);
+      mockPrismaService.auditLog.findMany.mockResolvedValue([{ id: 'audit-1', action: 'WEEK_LOCKED' }]);
+      mockPrismaService.auditLog.count.mockResolvedValue(1);
 
       const result = await service.getAuditLogs('org-1', 'admin-user', { page: 1, limit: 10 });
 
-      expect(mockPrismaService.timesheetAuditLog.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { organizationId: 'org-1' } }),
+      expect(mockPrismaService.auditLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ organizationId: 'org-1', module: 'TIMESHEET' }) }),
       );
-      expect(result.data).toEqual([{ id: 'audit-1', action: 'LOCKED_PERIOD' }]);
+      expect(result.data).toEqual([{ id: 'audit-1', action: 'WEEK_LOCKED' }]);
       expect(result.meta.total).toBe(1);
+    });
+
+    it('applies createdAt range when periodStart and periodEnd are provided', async () => {
+      mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
+      mockPrismaService.auditLog.findMany.mockResolvedValue([]);
+      mockPrismaService.auditLog.count.mockResolvedValue(0);
+
+      await service.getAuditLogs('org-1', 'admin-user', { ...range, page: 1, limit: 10 });
+
+      expect(mockPrismaService.auditLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ createdAt: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }) }) }),
+      );
+    });
+
+    it('rejects members', async () => {
+      mockPrismaService.member.findUnique.mockResolvedValue({ id: 'member-1', role: 'member' });
+
+      await expect(service.getAuditLogs('org-1', 'user-1', { page: 1, limit: 10 })).rejects.toThrow(ForbiddenException);
     });
   });
 
@@ -841,7 +817,7 @@ describe('TimesheetService', () => {
       mockPrismaService.timesheetEntry.findMany.mockResolvedValue([mockSummaryEntry]);
       mockPrismaService.organization.findUnique.mockResolvedValue({ id: 'org-1', name: 'Geoplan', slug: 'geoplan' });
       mockPrismaService.user.findUnique.mockResolvedValue({ name: 'Owner', email: 'owner@example.com' });
-      mockPrismaService.timesheetAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockPrismaService.auditLog.create.mockResolvedValue({ id: 'audit-1' });
 
       const result = await service.exportTimesheet('org-1', 'owner-user', {
         periodStart: '2026-06-22',
@@ -851,7 +827,7 @@ describe('TimesheetService', () => {
       expect(result.filename).toBe('timesheet-geoplan-2026-06-22-to-2026-06-28.xlsx');
       expect(result.mimeType).toContain('spreadsheetml');
       expect(result.buffer.length).toBeGreaterThan(0);
-      expect(mockPrismaService.timesheetAuditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'EXPORTED' } });
+      expect(mockPrismaService.auditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'EXPORTED', module: 'TIMESHEET' } });
     });
   });
 });

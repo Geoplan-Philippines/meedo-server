@@ -1,4 +1,4 @@
-import { TimesheetAuditAction, TimesheetEntryStatus, TimesheetWorkType } from '@prisma/client';
+import { AuditAction, AuditModule, TimesheetEntryStatus, TimesheetWorkType } from '@prisma/client';
 
 import { prisma } from '../src/core/database/prisma.client';
 
@@ -116,13 +116,15 @@ async function main() {
 
   for (const item of ready) {
     const entry = await prisma.timesheetEntry.create({ data: item.data });
-    await prisma.timesheetAuditLog.create({
+    await prisma.auditLog.create({
       data: {
         organizationId: organization.id,
-        targetUserId: user.id,
-        timesheetEntryId: entry.id,
-        action: TimesheetAuditAction.CREATED,
-        after: item.data as never,
+        module: AuditModule.TIMESHEET,
+        action: AuditAction.ENTRY_CREATED,
+        description: 'Timesheet entry imported',
+        employeeId: user.id,
+        entityType: 'timesheet_entry',
+        entityId: entry.id,
       },
     });
   }

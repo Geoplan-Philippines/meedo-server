@@ -1,24 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsEnum, IsOptional, IsUUID } from 'class-validator';
-import { TimesheetAuditAction } from '@prisma/client';
+import { IsDateString, IsOptional, IsUUID } from 'class-validator';
 
 import { PaginationQueryDTO } from '../../../../common/dto/pagination-query.dto';
 
 export class GetTimesheetAuditLogsQueryDTO extends PaginationQueryDTO {
-  @ApiPropertyOptional({ enum: TimesheetAuditAction })
-  @IsOptional()
-  @IsEnum(TimesheetAuditAction)
-  action?: TimesheetAuditAction;
-
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
-  targetUserId?: string;
-
-  @ApiPropertyOptional({ format: 'uuid' })
-  @IsOptional()
-  @IsUUID()
-  timesheetEntryId?: string;
+  employeeId?: string;
 
   @ApiPropertyOptional({ example: '2026-06-22', format: 'date' })
   @IsOptional()

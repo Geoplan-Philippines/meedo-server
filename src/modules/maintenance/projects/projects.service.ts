@@ -4,7 +4,7 @@ import { CreateProjectDTO } from './dto/create-project.dto';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../../notifications/notification.types';
 import { APPTIVO_SOURCE_FILTER, isApptivoSource } from './utils/apptivo-source';
-import { MaintenanceAuditEntity, Prisma, TicketPriority, TimesheetEntryStatus } from '@prisma/client';
+import { Prisma, TicketPriority, TimesheetEntryStatus } from '@prisma/client';
 import { env } from '../../../core/config/env.config';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PaginatedResponse } from 'src/common/responses/paginated-api.response';
@@ -178,8 +178,8 @@ export class ProjectsService {
         where: { organizationId, ...ACTIVE_SLA_POLICY_WHERE, OR: [{ projectId: id }, { projectId: null }] },
         select: SLA_POLICY_RULE_SELECT,
       }),
-      this.prisma.maintenanceAuditLog.findMany({
-        where: { organizationId, entityType: MaintenanceAuditEntity.PROJECT, entityId: id },
+      this.prisma.auditLog.findMany({
+        where: { organizationId, entityType: 'project', entityId: id },
         select: MAINTENANCE_AUDIT_SELECT,
         orderBy: { createdAt: 'desc' },
         take: MAINTENANCE_AUDIT_HISTORY_LIMIT,
@@ -232,7 +232,7 @@ export class ProjectsService {
         await tx.project.update({ where: { id }, data });
         await recordMaintenanceAudit(tx, {
           organizationId,
-          entityType: MaintenanceAuditEntity.PROJECT,
+          entityType: 'project',
           entityId: id,
           actorMemberId,
           changes,
