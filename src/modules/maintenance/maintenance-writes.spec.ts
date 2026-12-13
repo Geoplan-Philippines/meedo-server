@@ -61,7 +61,7 @@ describe("Every maintenance write checks the acting organization role", () => {
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       findMany: jest.fn().mockResolvedValue([]),
     },
-    maintenanceAuditLog: { create: jest.fn() },
+    auditLog: { create: jest.fn() },
     $transaction: jest.fn(),
   };
   beforeAll(async () => {
