@@ -1,0 +1,86 @@
+model User {
+  id                            String                    @id @default(uuid())
+  name                          String?
+  email                         String                    @unique
+  emailVerified                 Boolean                   @default(false) @map("is_email_verified")
+  image                         String?                   @map("image_url")
+  employeeCode                  String?                   @unique @map("employee_code")
+  biometricsId                  String?                   @unique @map("biometrics_id")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  accounts                      Account[]
+  createdTickets                Tickets[]                 @relation("TicketCreator")
+  projectMemberships            ProjectMember[]
+  notifications                 Notification[]            @relation("NotificationRecipient")
+  actedNotifications            Notification[]            @relation("NotificationActor")
+  attendanceEvents              AttendanceEvent[]
+  attendances                   Attendance[]
+  faceProfiles                  FaceProfile[]
+  invitations                   Invitation[]
+  members                       Member[]
+  sessions                      Session[]
+  teamMembers                   TeamMember[]
+  timesheetEntries              TimesheetEntry[]
+  timesheetAuditTargets         TimesheetAuditLog[]       @relation("TimesheetAuditTargetUser")
+  employeeAuditLogs             AuditLog[]
+  scheduleAssignments           EmployeeScheduleAssignment[]
+
+  @@map("users")
+}
+
+model Session {
+  id                            String                    @id @default(uuid())
+  expiresAt                     DateTime                  @map("expires_at")
+  token                         String                    @unique
+  ipAddress                     String?                   @map("ip_address")
+  userAgent                     String?                   @map("user_agent")
+  activeOrganizationId          String?                   @map("active_organization_id")
+  activeTeamId                  String?                   @map("active_team_id")
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                            String                    @id @default(uuid())
+  accountId                     String                    @map("account_id")
+  providerId                    String                    @map("provider_id")
+  accessToken                   String?                   @map("access_token")
+  refreshToken                  String?                   @map("refresh_token")
+  idToken                       String?                   @map("id_token")
+  accessTokenExpiresAt          DateTime?                 @map("access_token_expires_at")
+  refreshTokenExpiresAt         DateTime?                 @map("refresh_token_expires_at")
+  scope                         String?
+  password                      String?
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id                            String                    @id @default(uuid())
+  identifier                    String
+  value                         String
+  expiresAt                     DateTime                  @map("expires_at")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([identifier])
+  @@map("verifications")
+}

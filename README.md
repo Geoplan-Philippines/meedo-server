@@ -16,7 +16,9 @@ See [the data model guide](docs/DATA_MODEL.md) for internal projects, membership
 
 ```text
 ├── prisma/                 # Database schema definitions and migration history
-│   └── schema.prisma       # Core database schema model
+│   ├── schema/             # Prisma schema, one .prisma file per domain (see AGENTS.md)
+│   │   └── schema.prisma   # Generator and datasource only
+│   └── migrations/         # Migration history
 ├── src/                    # Main application source code
 │   ├── modules/            # Domain-specific modules (CRM, maintenance, etc.)
 │   ├── main.ts             # Application entrypoint

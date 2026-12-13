@@ -6,6 +6,7 @@ bun.lockb
 .env
 .claude
 CLAUDE.md
+AGENTS.md
 README.md
 test
 *.spec.ts

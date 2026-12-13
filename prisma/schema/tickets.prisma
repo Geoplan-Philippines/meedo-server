@@ -1,0 +1,220 @@
+model TicketCategory {
+  id                            String                    @id @default(uuid())
+  name                          String
+  description                   String?
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  tickets                      Tickets[]
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@map("ticket_categories")
+  @@index([organizationId])
+  @@unique([organizationId, name])
+}
+
+enum TicketStatusCategory {
+  BACKLOG
+  UNSTARTED
+  STARTED
+  COMPLETED
+  CANCELED
+}
+
+model TicketStatus {
+  id                            String                    @id @default(uuid())
+  name                          String
+  color                         String?                   @default("#6B7280")
+  category                      TicketStatusCategory      @default(BACKLOG)
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+  isSystem                      Boolean                   @default(false) @map("is_system")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  tickets                       Tickets[]
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@index([category])
+  @@map("ticket_status")
+}
+
+model Tickets {
+  id                            String                    @id @default(uuid())
+  ticketNumber                  Int                       @map("ticket_number")
+  title                         String
+  description                   String?
+  priority                      TicketPriority            @default(MEDIUM)
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+
+  organizationId                String                    @map("organization_id")
+  teamId                        String?                   @map("team_id")
+  projectId                     String?                   @map("project_id")
+  categoryId                    String?                   @map("category_id")
+  ticketStatusId                String?                   @map("ticket_status_id")
+
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project                       Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  team                          Team?                     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  createdById                   String?                   @map("created_by_id")
+  createdBy                     User?                     @relation("TicketCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  timesheetEntries              TimesheetEntry[]
+  assignees                     TicketAssignee[]
+  comments                      TicketComment[]
+  activities                    TicketActivity[]
+  relatedTickets                TicketRelation[]          @relation("TicketRelationSource")
+  relatedFrom                   TicketRelation[]          @relation("TicketRelationTarget")
+
+  ticketStatus                  TicketStatus?             @relation(fields: [ticketStatusId], references: [id], onDelete: SetNull)
+  category                      TicketCategory?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  firstRespondedAt              DateTime?                 @map("first_responded_at")
+  resolvedAt                    DateTime?                 @map("resolved_at")
+  dueDate                       DateTime?                 @map("due_date")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([ticketStatusId])
+  @@index([categoryId])
+  @@index([projectId])
+  @@index([createdById])
+  @@index([teamId])
+  @@index([isArchived])
+  @@index([organizationId, isArchived, createdAt])
+  @@unique([organizationId, ticketNumber])
+  @@map("tickets")
+}
+
+model TicketAssignee {
+  id                            String                    @id @default(uuid())
+
+  ticketId                      String                    @map("ticket_id")
+  ticket                        Tickets                   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  memberId                      String                    @map("member_id")
+  member                        Member                    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([ticketId, memberId])
+  @@index([ticketId])
+  @@index([memberId])
+  @@map("ticket_assignees")
+}
+
+// A directed link between two tickets. Relations are symmetric: linking A→B always
+// mirrors a B→A row, so either ticket surfaces the other and unlinking clears both.
+model TicketRelation {
+  id                            String                    @id @default(uuid())
+
+  ticketId                      String                    @map("ticket_id")
+  ticket                        Tickets                   @relation("TicketRelationSource", fields: [ticketId], references: [id], onDelete: Cascade)
+
+  relatedTicketId               String                    @map("related_ticket_id")
+  relatedTicket                 Tickets                   @relation("TicketRelationTarget", fields: [relatedTicketId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+
+  @@unique([ticketId, relatedTicketId])
+  @@index([ticketId])
+  @@index([relatedTicketId])
+  @@map("ticket_relations")
+}
+
+model SlaPolicy {
+  id                            String                    @id @default(uuid())
+  name                          String                    @db.VarChar(150)
+  documentUrl                   String?                   @map("document_url") @db.VarChar(500)
+  priority                      TicketPriority
+  firstResponseMinutes          Int                       @map("first_response_minutes")
+  resolutionMinutes             Int                       @map("resolution_minutes")
+  businessHoursOnly             Boolean                   @default(false) @map("business_hours_only")
+  isActive                      Boolean                   @default(true) @map("is_active")
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  projectId                     String?                   @map("project_id")
+  project                       Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([isActive])
+  @@index([isArchived])
+  @@map("sla_policies")
+}
+
+enum TicketActivityType {
+  CREATED
+  STATUS_CHANGED
+  ASSIGNEE_CHANGED
+  PRIORITY_CHANGED
+  COMMENTED
+  ARCHIVED
+  RESTORED
+}
+
+model TicketComment {
+  id                            String                    @id @default(uuid())
+
+  ticketId                      String                    @map("ticket_id")
+  ticket                        Tickets                   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  authorMemberId                String?                   @map("author_member_id")
+  author                        Member?                   @relation(fields: [authorMemberId], references: [id], onDelete: SetNull)
+
+  // One level of threaded replies: a reply points at its top-level parent.
+  parentId                      String?                   @map("parent_id")
+  parent                        TicketComment?            @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies                       TicketComment[]           @relation("CommentReplies")
+
+  body                          String
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([ticketId])
+  @@index([authorMemberId])
+  @@index([parentId])
+  @@map("ticket_comments")
+}
+
+model TicketActivity {
+  id                            String                    @id @default(uuid())
+
+  ticketId                      String                    @map("ticket_id")
+  ticket                        Tickets                   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  actorMemberId                 String?                   @map("actor_member_id")
+  actor                         Member?                   @relation(fields: [actorMemberId], references: [id], onDelete: SetNull)
+
+  type                          TicketActivityType
+  meta                          Json?
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([ticketId])
+  @@index([actorMemberId])
+  @@map("ticket_activities")
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
