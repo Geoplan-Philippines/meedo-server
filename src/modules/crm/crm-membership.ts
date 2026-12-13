@@ -10,7 +10,7 @@ export async function requireCrmMembership(
   options: { admin?: boolean } = {},
 ) {
   if (!organizationId || !userId) {
-    throw new ForbiddenException('A signed-in organization member is required.');
+    throw new ForbiddenException('Sign in as a member of this organization.');
   }
 
   const member = await prisma.member.findUnique({
@@ -21,7 +21,7 @@ export async function requireCrmMembership(
     throw new ForbiddenException('You are not a member of this organization.');
   }
   if (options.admin && !isOrgAdminRole(member.role)) {
-    throw new ForbiddenException('An organization owner or admin is required.');
+    throw new ForbiddenException('Only an organization owner or admin can do this.');
   }
   return member;
 }

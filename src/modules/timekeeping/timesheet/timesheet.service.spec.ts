@@ -353,7 +353,7 @@ describe('TimesheetService', () => {
     ])('requires Manila calendar keys rather than a midnight instant in submission at %s', async instant => {
       await expect(service.submitWeek('org-1', 'user-1', {
         periodStart: instant, periodEnd: '2026-10-28',
-      })).rejects.toThrow('calendar date');
+      })).rejects.toThrow('YYYY-MM-DD');
     });
     it('submits all draft entries in the selected week and audits each row', async () => {
       mockPrismaService.timesheetEntry.findMany.mockResolvedValue([mockEntry]);
@@ -386,11 +386,11 @@ describe('TimesheetService', () => {
   it('keeps summary, lock, export and entry filters on date keys across Manila midnight', async () => {
     mockPrismaService.member.findUnique.mockResolvedValue({ id: 'owner-member', role: 'owner' });
     const period = { periodStart: '2026-10-27T16:00:00Z', periodEnd: '2026-10-28' };
-    await expect(service.getSummary('org-1', 'user-1', { ...period, page: 1, limit: 10 })).rejects.toThrow('calendar date');
-    await expect(service.getPeriodLock('org-1', 'user-1', period)).rejects.toThrow('calendar date');
-    await expect(service.lockPeriod('org-1', 'user-1', period)).rejects.toThrow('calendar date');
-    await expect(service.exportTimesheet('org-1', 'user-1', period)).rejects.toThrow('calendar date');
-    await expect(service.getEntries('org-1', 'user-1', { page: 1, limit: 10, ...period })).rejects.toThrow('calendar date');
+    await expect(service.getSummary('org-1', 'user-1', { ...period, page: 1, limit: 10 })).rejects.toThrow('YYYY-MM-DD');
+    await expect(service.getPeriodLock('org-1', 'user-1', period)).rejects.toThrow('YYYY-MM-DD');
+    await expect(service.lockPeriod('org-1', 'user-1', period)).rejects.toThrow('YYYY-MM-DD');
+    await expect(service.exportTimesheet('org-1', 'user-1', period)).rejects.toThrow('YYYY-MM-DD');
+    await expect(service.getEntries('org-1', 'user-1', { page: 1, limit: 10, ...period })).rejects.toThrow('YYYY-MM-DD');
   });
 
   describe('getSummary', () => {

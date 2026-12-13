@@ -32,7 +32,7 @@ export class TeamsService {
 
   /** One page of the organization's teams with member counts; `mine` keeps the caller's own teams. */
   async listTeams(query: GetTeamsQueryDTO, organizationId: string, userId?: string): Promise<PaginatedResponse<TeamListRow>> {
-    if (!userId) throw new ForbiddenException('A signed-in organization member is required.');
+    if (!userId) throw new ForbiddenException('Sign in as a member of this organization.');
     await this.assertOrgMember(userId, organizationId, ForbiddenException);
     const where: Prisma.TeamWhereInput = {
       organizationId,
@@ -121,7 +121,11 @@ export class TeamsService {
       select: { id: true },
     });
     if (!member) {
-      throw new Failure('User is not a member of this organization.');
+      throw new Failure(
+        Failure === ForbiddenException
+          ? 'You are not a member of this organization.'
+          : 'That person is not a member of this organization.',
+      );
     }
   }
 }

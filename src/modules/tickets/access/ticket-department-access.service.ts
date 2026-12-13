@@ -27,7 +27,7 @@ export class TicketDepartmentAccessService {
     client: AccessClient = this.prisma,
   ): Promise<TicketDepartmentScope> {
     if (!organizationId || !userId) {
-      throw new ForbiddenException('A signed-in organization member is required.');
+      throw new ForbiddenException('Sign in as a member of this organization.');
     }
     const member = await client.member.findUnique({
       where: { organizationId_userId: { organizationId, userId } },

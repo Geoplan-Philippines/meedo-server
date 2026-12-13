@@ -65,7 +65,7 @@ function buildHtml(opts: SendInvitationEmailOptions): string {
         </td></tr>
         <tr><td style="background:#f9fafb;padding:16px 32px;border-top:1px solid #e5e7eb;">
           <p style="margin:0;font-size:12px;color:#9ca3af;text-align:center;">
-            &copy; Meedo &mdash; Geoplan Philippines
+            &copy; Meedo, Geoplan Philippines
           </p>
         </td></tr>
       </table>
@@ -88,9 +88,9 @@ function buildText(opts: SendInvitationEmailOptions): string {
     '',
     `This invitation expires on ${expiry}.`,
     '',
-    'If you were not expecting this invitation, you can safely ignore this email.',
+    'If you were not expecting this invitation, ignore this email.',
     '',
-    '— Meedo, Geoplan Philippines',
+    'Meedo, Geoplan Philippines',
   ].join('\n');
 }
 

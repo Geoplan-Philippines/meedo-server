@@ -3,9 +3,9 @@ import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 
 const PRISMA_ERROR_MAP: Record<string, { status: HttpStatus; message: string }> = {
-  P2002: { status: HttpStatus.CONFLICT, message: 'Resource already exists' },
-  P2003: { status: HttpStatus.UNPROCESSABLE_ENTITY, message: 'Invalid reference to a related resource' },
-  P2025: { status: HttpStatus.NOT_FOUND, message: 'Resource not found' },
+  P2002: { status: HttpStatus.CONFLICT, message: 'That record already exists.' },
+  P2003: { status: HttpStatus.UNPROCESSABLE_ENTITY, message: 'That selection is no longer available.' },
+  P2025: { status: HttpStatus.NOT_FOUND, message: 'That record was not found.' },
 };
 
 @Catch()
@@ -61,13 +61,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return {
         status: mapped?.status ?? HttpStatus.INTERNAL_SERVER_ERROR,
         code: exception.code,
-        message: mapped?.message ?? 'Database error',
+        message: mapped?.message ?? 'A database error stopped this request.',
       };
     }
 
     return {
       status: HttpStatus.INTERNAL_SERVER_ERROR,
-      message: 'Internal server error',
+      message: 'Meedo could not complete that request. Try again.',
     };
   }
 }

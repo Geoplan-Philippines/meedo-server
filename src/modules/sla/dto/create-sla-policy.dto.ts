@@ -26,7 +26,7 @@ class ResolutionGtFirstResponseConstraint implements ValidatorConstraintInterfac
   }
 
   defaultMessage(): string {
-    return 'resolutionMinutes must be greater than firstResponseMinutes';
+    return 'Resolution time must be longer than the first response time.';
   }
 }
 

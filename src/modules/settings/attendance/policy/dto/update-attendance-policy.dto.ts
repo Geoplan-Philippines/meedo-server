@@ -21,7 +21,7 @@ export class UpdateAttendancePolicyDTO {
 
   @ApiPropertyOptional({ example: '18:00', description: 'Cutoff time for auto-clock-out, "HH:mm"' })
   @IsOptional()
-  @Matches(TIME_PATTERN, { message: 'autoClockOutTime must be "HH:mm" between 00:00 and 23:59' })
+  @Matches(TIME_PATTERN, { message: 'Auto clock-out time must be a time between 00:00 and 23:59.' })
   autoClockOutTime?: string;
 
   @ApiPropertyOptional({ example: 8, description: 'Standard paid hours in a work day' })
@@ -101,11 +101,11 @@ export class UpdateAttendancePolicyDTO {
 
   @ApiPropertyOptional({ example: '22:00', description: 'Night differential window start, "HH:mm"' })
   @IsOptional()
-  @Matches(TIME_PATTERN, { message: 'nightDifferentialStart must be "HH:mm" between 00:00 and 23:59' })
+  @Matches(TIME_PATTERN, { message: 'Night differential start must be a time between 00:00 and 23:59.' })
   nightDifferentialStart?: string;
 
   @ApiPropertyOptional({ example: '06:00', description: 'Night differential window end, "HH:mm"' })
   @IsOptional()
-  @Matches(TIME_PATTERN, { message: 'nightDifferentialEnd must be "HH:mm" between 00:00 and 23:59' })
+  @Matches(TIME_PATTERN, { message: 'Night differential end must be a time between 00:00 and 23:59.' })
   nightDifferentialEnd?: string;
 }

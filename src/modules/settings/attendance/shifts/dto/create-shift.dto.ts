@@ -30,7 +30,7 @@ class EndAfterStartUnlessOvernightConstraint implements ValidatorConstraintInter
   }
 
   defaultMessage(): string {
-    return 'endTime must be later than startTime (set crossesMidnight for overnight shifts)';
+    return 'End time must be later than start time. For an overnight shift, mark it as ending the next day.';
   }
 }
 
@@ -43,12 +43,12 @@ export class CreateShiftDTO {
 
   @ApiProperty({ example: '08:00', description: 'Start time, 24-hour "HH:mm"' })
   @IsString()
-  @Matches(TIME_PATTERN, { message: 'startTime must be "HH:mm" between 00:00 and 23:59' })
+  @Matches(TIME_PATTERN, { message: 'Start time must be a time between 00:00 and 23:59.' })
   startTime!: string;
 
   @ApiProperty({ example: '17:00', description: 'End time, 24-hour "HH:mm"' })
   @IsString()
-  @Matches(TIME_PATTERN, { message: 'endTime must be "HH:mm" between 00:00 and 23:59' })
+  @Matches(TIME_PATTERN, { message: 'End time must be a time between 00:00 and 23:59.' })
   @Validate(EndAfterStartUnlessOvernightConstraint)
   endTime!: string;
 

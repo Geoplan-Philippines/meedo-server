@@ -219,7 +219,7 @@ export class TicketsService {
 
     if (!ticket) {
       throw new InternalServerErrorException(
-        'Failed to generate a unique ticket number. Please try again.',
+        'Couldn\'t assign a ticket number. Try again.',
       );
     }
 

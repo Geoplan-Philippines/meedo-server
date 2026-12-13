@@ -47,7 +47,7 @@ export class TicketAttachmentsController {
   ): Promise<TicketAttachmentResult> {
     const { activeOrganizationId } = session.session;
     if (!activeOrganizationId) {
-      throw new ForbiddenException('No active organization selected');
+      throw new ForbiddenException('Select an organization first.');
     }
 
     const result = await this.cloudinary.uploadFile(

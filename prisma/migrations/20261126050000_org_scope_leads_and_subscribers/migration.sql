@@ -3,7 +3,9 @@
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM "organizations" WHERE "slug" = 'geoplan-philippines-inc') THEN
+  -- Only existing rows need the default org; a fresh database has none to backfill.
+  IF (EXISTS (SELECT 1 FROM "leads") OR EXISTS (SELECT 1 FROM "newsletter_subscribers"))
+     AND NOT EXISTS (SELECT 1 FROM "organizations" WHERE "slug" = 'geoplan-philippines-inc') THEN
     RAISE EXCEPTION 'Default organization slug geoplan-philippines-inc is missing. Seed it before applying this migration.';
   END IF;
 END $$;

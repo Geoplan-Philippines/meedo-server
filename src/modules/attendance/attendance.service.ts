@@ -571,7 +571,7 @@ export class AttendanceService {
 
   /** Scope is fixed for this connection; role changes take effect on reconnect. */
   async resolveUpdateScope(userId: string | undefined, organizationId: string | undefined) {
-    if (!userId || !organizationId) throw new ForbiddenException('A signed-in organization member is required.');
+    if (!userId || !organizationId) throw new ForbiddenException('Sign in as a member of this organization.');
     const member = await this.prisma.member.findFirst({
       where: { userId, organizationId }, select: { role: true },
     });

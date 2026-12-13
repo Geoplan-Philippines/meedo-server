@@ -4,7 +4,7 @@ import { MANUAL_EVENT_TYPES, type ManualEventType } from '../constants/attendanc
 
 export class CreateAttendanceEventDTO {
   @IsIn(MANUAL_EVENT_TYPES, {
-    message: `eventType must be one of: ${MANUAL_EVENT_TYPES.join(', ')}`,
+    message: 'Choose a clock-in or clock-out type.',
   })
   eventType!: ManualEventType;
 

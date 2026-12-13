@@ -12,7 +12,7 @@ export class CreateFieldDefinitionDTO {
   @ApiProperty({ maxLength: FIELD_KEY_MAX_LENGTH, pattern: '^[a-z][a-zA-Z0-9]*$' })
   @IsString()
   @MaxLength(FIELD_KEY_MAX_LENGTH)
-  @Matches(/^[a-z][a-zA-Z0-9]*$/, { message: 'key must match ^[a-z][a-zA-Z0-9]*$' })
+  @Matches(/^[a-z][a-zA-Z0-9]*$/, { message: 'The key must start with a lowercase letter and use only letters and numbers.' })
   key!: string;
 
   @ApiProperty()

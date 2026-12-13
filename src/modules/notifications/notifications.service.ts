@@ -29,7 +29,7 @@ export class NotificationsService {
     return Promise.all([...unique.values()].map(input => this.create(input)));
   }
 
-  private identity(userId: string) { if (!userId) throw new ForbiddenException('Authentication is required.'); }
+  private identity(userId: string) { if (!userId) throw new ForbiddenException('Sign in to continue.'); }
 
   async list(userId: string, query: ListNotificationsDTO) {
     this.identity(userId);

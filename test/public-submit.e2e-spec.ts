@@ -189,7 +189,7 @@ describe('Public submit (e2e)', () => {
       .expect(200);
     expect(docs.headers['content-type']).toMatch(/text\/plain/);
     expect(docs.headers['cache-control']).toContain('max-age=60');
-    expect(docs.text).toContain('Paste this to your AI agent');
+    expect(docs.text).toContain('Prompt for an AI agent');
     expect(docs.text).toContain('MEEDO_INTEGRATION_KEY');
     expect(docs.text).toContain('X-Meedo-Signature: sha256=');
     expect(docs.headers['access-control-allow-origin']).not.toBe('*');

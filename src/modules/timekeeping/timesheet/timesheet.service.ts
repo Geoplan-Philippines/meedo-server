@@ -198,7 +198,7 @@ export class TimesheetService {
     const existing = await this.prisma.timesheetEntry.findFirst({ where: { id: entryId, organizationId, ...(admin ? {} : { userId }) }, include: TIMESHEET_ENTRY_INCLUDE });
     if (!existing) throw new NotFoundException('Timesheet entry not found.');
     this.assertCanEdit(existing.status, admin);
-    if (existing.userId !== userId && existing.status !== TimesheetEntryStatus.SUBMITTED) throw new ForbiddenException('Only submitted entries of other employees can be corrected.');
+    if (existing.userId !== userId && existing.status !== TimesheetEntryStatus.SUBMITTED) throw new ForbiddenException('You can correct another person\'s entry only after they submit it.');
     const workDate = dto.workDate !== undefined ? parseDateOnly(dto.workDate) : existing.workDate;
     assertNotFutureWorkDate(workDate);
     const work = await this.resolveEntryWork(dto, organizationId, userId!, member.role, member.id, existing);
@@ -786,7 +786,7 @@ export class TimesheetService {
 
     if (query.periodStart || query.periodEnd) {
       if (!query.periodStart || !query.periodEnd) {
-        throw new BadRequestException('Both periodStart and periodEnd are required when filtering audit logs by period.');
+        throw new BadRequestException('Enter both a start date and an end date to filter the audit log.');
       }
       const { start, end } = parsePeriodRange(query.periodStart, query.periodEnd);
       where.createdAt = { gte: start, lte: endOfDate(end) };
@@ -901,7 +901,7 @@ export class TimesheetService {
       const recipients = submitted ? (await this.prisma.member.findMany({ where: { organizationId }, select: { role: true, userId: true } })).filter(member => isOrgAdminRole(member.role)).map(member => ({ recipientUserId: member.userId, entry: entries[0] })) : entries.map(entry => ({ recipientUserId: entry.userId, entry }));
       await this.notifications.createMany(recipients.map(({ recipientUserId, entry }) => ({ organizationId, recipientUserId, actorUserId, type,
         title: submitted ? 'Timesheet submitted for approval' : type === NOTIFICATION_TYPES.timesheetApproved ? 'Timesheet approved' : type === NOTIFICATION_TYPES.timesheetRejected ? 'Timesheet rejected' : 'Timesheet corrected by an admin',
-        body: submitted ? entries.length + ' entry/entries submitted.' : (entry.description ?? entry.task ?? toDateInputValue(entry.workDate)) + (reason ? ' - ' + reason : ''),
+        body: submitted ? entries.length + (entries.length === 1 ? ' entry submitted.' : ' entries submitted.') : (entry.description ?? entry.task ?? toDateInputValue(entry.workDate)) + (reason ? ' - ' + reason : ''),
         link: submitted ? '/timekeeping/timesheet/approval' : '/timekeeping/timesheet?date=' + toDateInputValue(entry.workDate) + '&entry=' + entry.id,
         entityType: 'timesheet', entityId: entry.id,
       })));
@@ -910,7 +910,7 @@ export class TimesheetService {
 
   private async resolveMember(organizationId: string, userId: string | undefined) {
     if (!userId) {
-      throw new ForbiddenException('Authentication is required.');
+      throw new ForbiddenException('Sign in to continue.');
     }
 
     const member = await this.prisma.member.findUnique({
@@ -919,7 +919,7 @@ export class TimesheetService {
     });
 
     if (!member) {
-      throw new ForbiddenException('User is not a member of the active organization.');
+      throw new ForbiddenException('You are not a member of this organization.');
     }
 
     return member;
@@ -1003,14 +1003,14 @@ export class TimesheetService {
 
     const existingTotalHours = totalResult._sum.hours ?? 0;
     if (existingTotalHours + hours > MAX_TOTAL_HOURS_PER_DAY) {
-      throw new BadRequestException(`Total timesheet hours cannot exceed ${MAX_TOTAL_HOURS_PER_DAY} hours for one work date.`);
+      throw new BadRequestException(`Total timesheet hours cannot exceed ${MAX_TOTAL_HOURS_PER_DAY} hours in one day.`);
     }
 
     if (!isOvertime) {
       const existingRegularHours = regularResult._sum.hours ?? 0;
       if (existingRegularHours + hours > MAX_REGULAR_HOURS_PER_DAY) {
         throw new BadRequestException(
-          `Regular hours across all projects cannot exceed ${MAX_REGULAR_HOURS_PER_DAY} hours for one work date. Mark the extra hours as overtime.`,
+          `Regular hours across all projects cannot exceed ${MAX_REGULAR_HOURS_PER_DAY} hours in one day. Mark the extra hours as overtime.`,
         );
       }
     }
@@ -1154,7 +1154,7 @@ export class TimesheetService {
     const end = periodEnd ? endOfDate(parseDateOnly(periodEnd)) : undefined;
 
     if (start && end && start > end) {
-      throw new BadRequestException('periodStart must be before or equal to periodEnd.');
+      throw new BadRequestException('The start date must be on or before the end date.');
     }
 
     return {
@@ -1183,14 +1183,14 @@ export class TimesheetService {
 }
 
 function parseEntryWorkDate(value: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('workDate must be a calendar date (YYYY-MM-DD).');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Enter the work date as YYYY-MM-DD.');
   const date = parseDateOnly(value);
   if (date.toISOString().slice(0, 10) !== value) throw new BadRequestException('Invalid work date.');
   return date;
 }
 
 function parseDateOnly(value: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Date must be a calendar date (YYYY-MM-DD).');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Enter the date as YYYY-MM-DD.');
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
     throw new BadRequestException('Invalid date value.');
@@ -1204,7 +1204,7 @@ function parsePeriodRange(periodStart: string, periodEnd: string): { start: Date
   const end = endOfDate(parseDateOnly(periodEnd));
 
   if (start > end) {
-    throw new BadRequestException('periodStart must be before or equal to periodEnd.');
+    throw new BadRequestException('The start date must be on or before the end date.');
   }
 
   return { start, end };

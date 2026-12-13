@@ -13,13 +13,13 @@ export class CampaignsService {
 
   // Same compound membership lookup as tickets; campaigns have no department scope.
   private async actor(organizationId: string, userId: string, mutation = false) {
-    if (!organizationId || !userId) throw new ForbiddenException('A signed-in organization member is required.');
+    if (!organizationId || !userId) throw new ForbiddenException('Sign in as a member of this organization.');
     const member = await this.prisma.member.findUnique({
       where: { organizationId_userId: { organizationId, userId } },
       select: { id: true, role: true },
     });
     if (!member) throw new ForbiddenException('You are not a member of this organization.');
-    if (mutation && !isOrgAdminRole(member.role)) throw new ForbiddenException('An organization owner or admin is required.');
+    if (mutation && !isOrgAdminRole(member.role)) throw new ForbiddenException('Only an organization owner or admin can do this.');
     return member;
   }
 

@@ -10,7 +10,7 @@ export const CurrentOrganizationId = createParamDecorator(
     const organizationId = request.session?.session?.activeOrganizationId;
 
     if (!organizationId) {
-      throw new ForbiddenException('No active organization selected.');
+      throw new ForbiddenException('Select an organization first.');
     }
 
     return organizationId;

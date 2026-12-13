@@ -7,11 +7,11 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 export class GetAttendanceHistoryQueryDTO extends PaginationQueryDTO {
   /** Inclusive lower bound on the attendance day, `YYYY-MM-DD` (local). */
   @IsOptional()
-  @Matches(ISO_DATE, { message: 'fromDate must be in YYYY-MM-DD format' })
+  @Matches(ISO_DATE, { message: 'Enter the start date as YYYY-MM-DD.' })
   fromDate?: string;
 
   /** Inclusive upper bound on the attendance day, `YYYY-MM-DD` (local). */
   @IsOptional()
-  @Matches(ISO_DATE, { message: 'toDate must be in YYYY-MM-DD format' })
+  @Matches(ISO_DATE, { message: 'Enter the end date as YYYY-MM-DD.' })
   toDate?: string;
 }

@@ -134,7 +134,7 @@ export class SlaPoliciesService {
     const resolution    = data.resolutionMinutes    ?? existing.resolutionMinutes;
     if (resolution <= firstResponse) {
       throw new BadRequestException(
-        'resolutionMinutes must be greater than firstResponseMinutes.',
+        'Resolution time must be longer than the first response time.',
       );
     }
 

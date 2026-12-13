@@ -22,7 +22,7 @@ export class OrganizationSettingsService {
 
     if (dto.name !== undefined) {
       const name = dto.name.trim();
-      if (!name) throw new BadRequestException('Name cannot be empty');
+      if (!name) throw new BadRequestException('Enter a name.');
       data.name = name;
     }
 

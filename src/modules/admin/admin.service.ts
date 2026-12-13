@@ -122,7 +122,7 @@ export class AdminService {
     });
 
     if (!invitation) throw new NotFoundException('Invitation not found');
-    if (invitation.status !== 'pending') throw new BadRequestException('Invitation is not pending');
+    if (invitation.status !== 'pending') throw new BadRequestException('This invitation is no longer pending.');
 
     await prisma.invitation.update({
       where: { id: invitationId },
@@ -203,7 +203,7 @@ export class AdminService {
       throw new UnauthorizedException('Session not found. Please sign in first.');
     }
 
-    return { message: 'Password set successfully' };
+    return { message: 'Password saved.' };
   }
 
   // ---------------------------------------------------------------------------
@@ -351,7 +351,7 @@ export class AdminService {
 
     const name = dto.name?.trim();
     if (dto.name !== undefined && !name) {
-      throw new BadRequestException('Name cannot be empty');
+      throw new BadRequestException('Enter a name.');
     }
 
     await Promise.all([

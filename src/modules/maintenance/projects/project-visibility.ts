@@ -3,9 +3,9 @@ import { Prisma } from '@prisma/client';
 import { isOrgAdminRole } from '../../../common/constants/org-roles.constants';
 
 export async function projectVisibility(db: Pick<Prisma.TransactionClient, 'member'>, organizationId: string, userId?: string) {
-  if (!organizationId || !userId) throw new ForbiddenException('A signed-in organization member is required.');
+  if (!organizationId || !userId) throw new ForbiddenException('Sign in as a member of this organization.');
   const member = await db.member.findUnique({ where: { organizationId_userId: { organizationId, userId } }, select: { id: true, role: true } });
-  if (!member) throw new ForbiddenException('Organization membership is required.');
+  if (!member) throw new ForbiddenException('You are not a member of this organization.');
   return { organizationId, userId, isAdmin: isOrgAdminRole(member.role) };
 }
 

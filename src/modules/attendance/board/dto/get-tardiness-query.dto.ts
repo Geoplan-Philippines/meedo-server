@@ -11,7 +11,7 @@ export type TardinessPeriod = (typeof TARDINESS_PERIODS)[number];
 export class GetTardinessQueryDTO extends PaginationQueryDTO {
   /** Anchor date, `YYYY-MM-DD` (local). The period is computed around it. Defaults to today. */
   @IsOptional()
-  @Matches(ISO_DATE, { message: 'date must be in YYYY-MM-DD format' })
+  @Matches(ISO_DATE, { message: 'Enter the date as YYYY-MM-DD.' })
   date?: string;
 
   /** Window: the day, the Monday-Sunday week, or the calendar month of the anchor. */

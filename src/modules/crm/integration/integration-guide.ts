@@ -4,7 +4,7 @@ export function buildIntegrationGuide(baseUrl: string): string {
 
 Use this guide to send leads and newsletter subscribers from a public website into Meedo.
 
-## Paste this to your AI agent
+## Prompt for an AI agent
 
 Connect this website to Meedo. Read ${origin}/api/v1/docs/integration.md and use the Meedo integration key in the MEEDO_INTEGRATION_KEY environment variable. Submit leads to POST ${origin}/api/v1/public/{orgSlug}/leads and subscribers to POST ${origin}/api/v1/public/{orgSlug}/subscribers. Send JSON {"values":{...}} with header x-integration-key. Do not call authenticated CRM list endpoints with this key. Verify webhooks with header X-Meedo-Signature: sha256=<hex HMAC-SHA256 of the raw body>.
 
@@ -26,7 +26,7 @@ curl -X POST "${origin}/api/v1/public/{orgSlug}/leads" \\
   -d '{"values":{"firstName":"Ada","lastName":"Lovelace","email":"ada@example.com","message":"Hello"}}'
 \`\`\`
 
-Response: 201 {"id":"<lead-id>"} inside the standard Meedo envelope.
+Response: HTTP 201. The lead id is at data.id in {"statusCode":201,"message":"Success","data":{"id":"<lead-id>"}}.
 
 ## Submit a subscriber
 
@@ -37,7 +37,7 @@ curl -X POST "${origin}/api/v1/public/{orgSlug}/subscribers" \\
   -d '{"values":{"email":"ada@example.com","name":"Ada Lovelace"}}'
 \`\`\`
 
-A new email subscribes. An already subscribed email is idempotent. An unsubscribed email is re-subscribed.
+A new email is subscribed. Sending an email that is already subscribed does not create another subscriber. An unsubscribed email is subscribed again.
 
 Optional top-level honeypot field: "honeypot". A non-empty value returns success and does not create a record.
 

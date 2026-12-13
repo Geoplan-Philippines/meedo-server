@@ -168,7 +168,7 @@ export class HolidaysService {
         error instanceof Error ? error.stack : String(error),
       );
       throw new ServiceUnavailableException(
-        `Could not fetch public holidays for ${countryCode} ${year}. Please try again.`,
+        `Couldn't load public holidays for ${countryCode} ${year}. Try again.`,
       );
     }
   }

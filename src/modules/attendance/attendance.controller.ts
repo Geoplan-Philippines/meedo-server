@@ -98,7 +98,7 @@ export class AttendanceController {
   @Sse('updates')
   @UseGuards(AttendanceUpdatesGuard)
   attendanceUpdateStream(@Req() request: AttendanceUpdatesRequest): Observable<MessageEvent> {
-    if (!request.attendanceUpdateScope) throw new ForbiddenException('A signed-in organization member is required.');
+    if (!request.attendanceUpdateScope) throw new ForbiddenException('Sign in as a member of this organization.');
     return this.attendanceUpdates.stream(request.attendanceUpdateScope);
   }
 

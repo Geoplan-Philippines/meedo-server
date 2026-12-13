@@ -20,7 +20,7 @@ export class CreateTimesheetEntryDTO {
   description?: string;
 
   @ApiProperty({ example: '2026-06-22', format: 'date' })
-  @IsDateString() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'workDate must be a calendar date (YYYY-MM-DD).' })
+  @IsDateString() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Enter the work date as YYYY-MM-DD.' })
   workDate!: string;
 
   @ApiPropertyOptional({ example: 8, minimum: 1, maximum: 9, description: 'Required unless workType is LEAVE.' })

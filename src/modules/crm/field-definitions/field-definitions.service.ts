@@ -87,7 +87,7 @@ export class FieldDefinitionsService {
     const existingIds = existing.map((field) => field.id).sort();
     const orderedIds = [...body.orderedIds];
     if (existingIds.length !== orderedIds.length || existingIds.join() !== [...orderedIds].sort().join()) {
-      throw new BadRequestException('orderedIds must include every field in this collection exactly once.');
+      throw new BadRequestException('The field order must include every field in this list once.');
     }
     await this.prisma.$transaction(
       orderedIds.map((id, position) => this.prisma.fieldDefinition.update({ where: { id }, data: { position } })),

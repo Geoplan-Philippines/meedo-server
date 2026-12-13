@@ -120,14 +120,14 @@ export class AdminController {
   private getActiveOrganizationId(session: UserSession): string {
     const { activeOrganizationId } = session.session as { activeOrganizationId?: string };
     if (!activeOrganizationId) {
-      throw new ForbiddenException('No active organization selected');
+      throw new ForbiddenException('Select an organization first.');
     }
     return activeOrganizationId;
   }
 
   private getUserId(session: UserSession): string {
     const id = session.user?.id;
-    if (!id) throw new ForbiddenException('User ID not found in session');
+    if (!id) throw new ForbiddenException('Sign in again. This session has no user.');
     return id as string;
   }
 }

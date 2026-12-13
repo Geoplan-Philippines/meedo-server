@@ -50,7 +50,7 @@ describe('AttendanceController', () => {
   });
 
   it('does not open a stream without a resolved scope', () => {
-    expect(() => controller.attendanceUpdateStream({})).toThrow('A signed-in organization member is required.');
+    expect(() => controller.attendanceUpdateStream({})).toThrow('Sign in as a member of this organization.');
   });
 
   it('scopes the daily summary to the current employee', async () => {

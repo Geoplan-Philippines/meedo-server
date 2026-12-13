@@ -13,10 +13,10 @@ function assertHttpUrl(url: string): string {
   try {
     parsed = new URL(url);
   } catch {
-    throw new BadRequestException('url must be an http or https URL.');
+    throw new BadRequestException('The URL must start with http:// or https://.');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new BadRequestException('url must be an http or https URL.');
+    throw new BadRequestException('The URL must start with http:// or https://.');
   }
   return parsed.toString();
 }

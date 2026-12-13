@@ -60,12 +60,12 @@ export class MembersService {
   }
 
   private async assertMember(organizationId: string, userId?: string): Promise<void> {
-    if (!userId) throw new ForbiddenException('A signed-in organization member is required.');
+    if (!userId) throw new ForbiddenException('Sign in as a member of this organization.');
     const member = await this.prisma.member.findUnique({
       where: { organizationId_userId: { organizationId, userId } },
       select: { id: true },
     });
-    if (!member) throw new ForbiddenException('Organization membership is required.');
+    if (!member) throw new ForbiddenException('You are not a member of this organization.');
   }
 }
 

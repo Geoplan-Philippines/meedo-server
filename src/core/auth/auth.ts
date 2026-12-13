@@ -74,7 +74,7 @@ export const auth = betterAuth({
 
       if (!credAccount?.password) {
         throw new APIError('BAD_REQUEST', {
-          message: 'This account has no password. Use Continue with Google.',
+          message: 'This account has no password. Sign in with Google.',
         });
       }
     }),

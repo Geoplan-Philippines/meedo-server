@@ -42,13 +42,13 @@ export class AuditLogService {
   constructor(private readonly prisma: PrismaService) {}
 
   private async resolveMember(organizationId: string, userId?: string) {
-    if (!userId) throw new ForbiddenException('Authentication required.');
+    if (!userId) throw new ForbiddenException('Sign in to continue.');
     const member = await this.prisma.member.findUnique({
       where: { organizationId_userId: { organizationId, userId } },
       select: { id: true, role: true },
     });
-    if (!member) throw new ForbiddenException('Organization membership required.');
-    if (!isOrgAdminRole(member.role)) throw new ForbiddenException('Admin access required to view audit logs.');
+    if (!member) throw new ForbiddenException('You are not a member of this organization.');
+    if (!isOrgAdminRole(member.role)) throw new ForbiddenException('Only an organization owner or admin can view the audit log.');
     return member;
   }
 

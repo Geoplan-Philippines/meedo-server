@@ -5,7 +5,7 @@ import type { UserSession } from '@thallesp/nestjs-better-auth';
 export function getActiveOrganizationId(session: UserSession): string {
   const { activeOrganizationId } = session.session;
   if (!activeOrganizationId) {
-    throw new ForbiddenException('No active organization selected');
+    throw new ForbiddenException('Select an organization first.');
   }
   return activeOrganizationId;
 }
