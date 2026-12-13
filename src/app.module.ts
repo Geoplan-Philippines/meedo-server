@@ -29,6 +29,8 @@ import { SlaPoliciesModule } from './modules/sla/sla-policies.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
+import { DeploymentsModule } from './modules/deployments/deployments.module';
+import { DeploymentReportModule } from './modules/deployment-report/deployment-report.module';
 
 @Module({
   imports: [
@@ -54,6 +56,8 @@ import { AuditLogModule } from './modules/audit-log/audit-log.module';
     AttendanceModule,
     NotificationsModule,
     AuditLogModule,
+    DeploymentsModule,
+    DeploymentReportModule,
   ],
   controllers: [AppController],
   providers: [

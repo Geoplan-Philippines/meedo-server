@@ -62,12 +62,34 @@ model AttendanceEvent {
   latitude                      Float?                    @map("latitude")
   longitude                     Float?                    @map("longitude")
 
+  /// The attendance day this punch belongs to (UTC instant of Manila midnight, like
+  /// `Attendance.date`). Assigned by the pairing engine, so an overnight clock-out
+  /// lands on the day it closes rather than the calendar day it happened on.
+  attendanceDate                DateTime                  @map("attendance_date")
+
+  /// "Working for" chosen on an app clock-in; null for Internal and for every other punch.
+  deploymentId                  String?                   @map("deployment_id")
+  deployment                    Deployment?               @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
+  /// Punches are never edited or deleted; a wrong one is voided and ignored by every read.
+  voidedAt                      DateTime?                 @map("voided_at")
+  voidedByMemberId              String?                   @map("voided_by_member_id")
+  voidedBy                      Member?                   @relation("AttendanceEventVoidedBy", fields: [voidedByMemberId], references: [id], onDelete: SetNull)
+  voidReason                    String?                   @map("void_reason")
+
+  /// Set when the punch was created by an approved correction.
+  correctionId                  String?                   @map("correction_id")
+  correction                    AttendanceCorrection?     @relation("AttendanceCorrectionResultEvents", fields: [correctionId], references: [id], onDelete: SetNull)
+
+  voidingCorrections            AttendanceCorrection[]    @relation("AttendanceCorrectionTargetEvent")
+
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
 
   @@index([employeeId])
   @@index([timestamp])
   @@index([employeeId, timestamp])
+  @@index([employeeId, attendanceDate])
   @@map("attendance_events")
 }
 
@@ -84,12 +106,69 @@ model Attendance {
 
   billableHours                 Float?                    @map("billable_hours")
 
+  /// Start of the still-open session, or null once the day is closed. A session
+  /// open longer than `MAX_SESSION_HOURS` reads as "Missing time-out".
+  sessionOpenedAt               DateTime?                 @map("session_opened_at")
+
+  /// "Working for": null = Internal, otherwise the deployment the day is charged to.
+  deploymentId                  String?                   @map("deployment_id")
+  deployment                    Deployment?               @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
 
   @@unique([employeeId, date])
   @@index([employeeId])
+  @@index([deploymentId, date])
   @@map("attendances")
+}
+
+/// A punch fix: an employee request an admin approves, or a direct admin correction
+/// (stored already approved), so every non-live punch keeps one evidence trail.
+model AttendanceCorrection {
+  id                            String                    @id @default(uuid())
+  kind                          AttendanceCorrectionKind
+  status                        AttendanceCorrectionStatus @default(PENDING)
+
+  // ADD_PUNCH
+  eventType                     AttendanceEventType?      @map("event_type")
+  timestamp                     DateTime?
+
+  // VOID_PUNCH
+  targetEventId                 String?                   @map("target_event_id")
+  targetEvent                   AttendanceEvent?          @relation("AttendanceCorrectionTargetEvent", fields: [targetEventId], references: [id], onDelete: SetNull)
+
+  // CHANGE_ACCOUNT, and the account for an added clock-in
+  attendanceDate                DateTime?                 @map("attendance_date")
+  /// True when the correction sets "Working for" (deploymentId null then means Internal).
+  setsWorkingFor                Boolean                   @default(false) @map("sets_working_for")
+  deploymentId                  String?                   @map("deployment_id")
+  deployment                    Deployment?               @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
+  reason                        String                    @db.Text
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  employeeId                    String                    @map("employee_id")
+  employee                      User                      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  requestedByMemberId           String?                   @map("requested_by_member_id")
+  requestedBy                   Member?                   @relation("AttendanceCorrectionRequestedBy", fields: [requestedByMemberId], references: [id], onDelete: SetNull)
+
+  decidedByMemberId             String?                   @map("decided_by_member_id")
+  decidedBy                     Member?                   @relation("AttendanceCorrectionDecidedBy", fields: [decidedByMemberId], references: [id], onDelete: SetNull)
+  decidedAt                     DateTime?                 @map("decided_at")
+  decisionNote                  String?                   @map("decision_note")
+
+  resultEvents                  AttendanceEvent[]         @relation("AttendanceCorrectionResultEvents")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId, status, createdAt])
+  @@index([employeeId])
+  @@map("attendance_corrections")
 }
 
 model AttendancePolicy {
@@ -99,8 +178,6 @@ model AttendancePolicy {
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   timezone                      String                    @default("Asia/Manila")
-  autoClockOutEnabled           Boolean                   @default(true) @map("auto_clock_out_enabled")
-  autoClockOutTime              String                    @default("18:00") @map("auto_clock_out_time")
   standardHoursPerDay           Float                     @default(8) @map("standard_hours_per_day")
   standardHoursPerWeek          Float                     @default(40) @map("standard_hours_per_week")
   maxHoursPerDay                Float                     @default(24) @map("max_hours_per_day")
@@ -290,7 +367,22 @@ enum AttendanceEventType {
 enum AttendanceOrigin {
   BIOMETRICS
   MANUAL
+  /// Legacy automatic clock-out rows only; nothing writes AUTO any more.
   AUTO
+  CORRECTION
+}
+
+enum AttendanceCorrectionKind {
+  ADD_PUNCH
+  VOID_PUNCH
+  CHANGE_ACCOUNT
+}
+
+enum AttendanceCorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
 }
 
 enum HolidayType {

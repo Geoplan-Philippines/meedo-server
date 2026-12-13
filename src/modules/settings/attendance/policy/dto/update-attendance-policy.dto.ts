@@ -14,16 +14,6 @@ export class UpdateAttendancePolicyDTO {
   @IsString()
   timezone?: string;
 
-  @ApiPropertyOptional({ example: true, description: 'Whether open sessions are auto-clocked-out' })
-  @IsOptional()
-  @IsBoolean()
-  autoClockOutEnabled?: boolean;
-
-  @ApiPropertyOptional({ example: '18:00', description: 'Cutoff time for auto-clock-out, "HH:mm"' })
-  @IsOptional()
-  @Matches(TIME_PATTERN, { message: 'Auto clock-out time must be a time between 00:00 and 23:59.' })
-  autoClockOutTime?: string;
-
   @ApiPropertyOptional({ example: 8, description: 'Standard paid hours in a work day' })
   @IsOptional()
   @IsNumber()

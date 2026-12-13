@@ -1,4 +1,4 @@
-import { AttendanceEventType, AttendanceSource, Prisma } from '@prisma/client';
+import { AttendanceEventType, AttendanceOrigin, AttendanceSource, Prisma } from '@prisma/client';
 
 import { PaginationMeta } from 'src/common/responses/paginated-api.response';
 import { AttendanceDayStatus } from '../utils/attendance-status.util';
@@ -43,33 +43,47 @@ export const EVENT_TYPE_SOURCE: Record<AttendanceEventType, AttendanceSource> = 
   [AttendanceEventType.WFH_OUT]: AttendanceSource.WFH,
 };
 
-/** Event types that close a session. A day whose latest event is one of these is
- * already clocked out and must never be auto-closed. */
+/** Event types that close a session. */
 export const OUT_EVENT_TYPES: ReadonlySet<AttendanceEventType> = new Set([
   AttendanceEventType.OFFICE_OUT,
   AttendanceEventType.FIELD_OUT,
   AttendanceEventType.WFH_OUT,
 ]);
 
-/** The OUT event a system auto-clock-out emits for each open session's source. */
-export const SOURCE_AUTO_OUT_EVENT: Record<AttendanceSource, AttendanceEventType> = {
-  [AttendanceSource.OFFICE]: AttendanceEventType.OFFICE_OUT,
-  [AttendanceSource.FIELD]: AttendanceEventType.FIELD_OUT,
-  [AttendanceSource.WFH]: AttendanceEventType.WFH_OUT,
-};
+/** Event types that open or continue a session from the app (everything except OUT and door taps). */
+export const APP_IN_EVENT_TYPES: ReadonlySet<AttendanceEventType> = new Set([
+  AttendanceEventType.OFFICE_IN,
+  AttendanceEventType.FIELD_IN,
+  AttendanceEventType.WFH_IN,
+]);
+
+/** Origins of punches a person chose to make (app clock-ins and approved corrections). */
+export const APP_PUNCH_ORIGINS: readonly AttendanceOrigin[] = [AttendanceOrigin.MANUAL, AttendanceOrigin.CORRECTION];
 
 /**
- * Local hour (Asia/Manila) at which an employee still clocked in is automatically
- * clocked out. A real punch after this time still wins: it becomes the day's
- * latest OUT event, which is what `lastOut` is derived from.
+ * Longest a single session may stay open. A clock-out only closes a clock-in from
+ * the last 16 hours, and a day still open past that reads as "Missing time-out".
  */
-export const AUTO_CLOCK_OUT_HOUR = 18;
+export const MAX_SESSION_HOURS = 16;
+export const MAX_SESSION_MS = MAX_SESSION_HOURS * 60 * 60 * 1000;
+
+/** The account a day is charged to: Internal (null) or a client deployment. */
+export interface WorkingFor {
+  deploymentId: string;
+  deploymentName: string;
+  clientId: string;
+  clientName: string;
+}
 
 export type AttendanceRecord = Prisma.AttendanceGetPayload<object>;
 export type AttendanceEventRecord = Prisma.AttendanceEventGetPayload<object>;
 
 /** A materialized day plus its schedule-derived grade (status, expected vs worked, lateness). */
-export type EnrichedAttendanceRecord = AttendanceRecord & { status: AttendanceDayStatus };
+export type EnrichedAttendanceRecord = AttendanceRecord & {
+  status: AttendanceDayStatus;
+  workingFor: WorkingFor | null;
+  missingTimeOut: boolean;
+};
 
 /** Computed view of a single attendance day plus its underlying timeline and grade. */
 export interface DailyAttendanceSummary {
@@ -78,6 +92,11 @@ export interface DailyAttendanceSummary {
   lastOut: Date | null;
   billableHours: number | null;
   status: AttendanceDayStatus;
+  workingFor: WorkingFor | null;
+  /** True once an app clock-in set the day's account; later clock-ins reuse it. */
+  isWorkingForLocked: boolean;
+  missingTimeOut: boolean;
+  /** Every punch of the day, voided ones included (marked by `voidedAt`). */
   events: AttendanceEventRecord[];
 }
 
@@ -95,6 +114,8 @@ export interface RosterEntry {
   lastOut: Date | null;
   clockedHours: number | null;
   status: AttendanceDayStatus;
+  workingFor: WorkingFor | null;
+  missingTimeOut: boolean;
 }
 
 /**

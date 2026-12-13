@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma, TimesheetEntryStatus, TimesheetWorkType } from '@prisma/client';
+import ExcelJS from 'exceljs';
 
 import { PrismaService } from '../../../core/database/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -102,6 +103,9 @@ const mockPrismaService = {
   },
   user: {
     findUnique: jest.fn(),
+  },
+  attendance: {
+    findMany: jest.fn(),
   },
   $transaction: jest.fn(),
   $queryRaw: jest.fn(),
@@ -818,6 +822,7 @@ describe('TimesheetService', () => {
       mockPrismaService.organization.findUnique.mockResolvedValue({ id: 'org-1', name: 'Geoplan', slug: 'geoplan' });
       mockPrismaService.user.findUnique.mockResolvedValue({ name: 'Owner', email: 'owner@example.com' });
       mockPrismaService.auditLog.create.mockResolvedValue({ id: 'audit-1' });
+      mockPrismaService.attendance.findMany.mockResolvedValue([]);
 
       const result = await service.exportTimesheet('org-1', 'owner-user', {
         periodStart: '2026-06-22',
@@ -828,6 +833,39 @@ describe('TimesheetService', () => {
       expect(result.mimeType).toContain('spreadsheetml');
       expect(result.buffer.length).toBeGreaterThan(0);
       expect(mockPrismaService.auditLog.create.mock.calls[0][0]).toMatchObject({ data: { action: 'EXPORTED', module: 'TIMESHEET' } });
+    });
+
+    it('adds the "Working for" of each entry\'s attendance day to the details sheet', async () => {
+      mockPrismaService.member.findUnique.mockResolvedValue({ id: 'approver-1', role: 'owner' });
+      mockPrismaService.timesheetEntry.findMany.mockResolvedValue([
+        mockSummaryEntry,
+        { ...mockSummaryEntry, id: 'entry-internal', workDate: new Date('2026-06-23T00:00:00.000Z') },
+        { ...mockSummaryEntry, id: 'entry-leave', workDate: new Date('2026-06-24T00:00:00.000Z') },
+      ]);
+      mockPrismaService.organization.findUnique.mockResolvedValue({ id: 'org-1', name: 'Geoplan', slug: 'geoplan' });
+      mockPrismaService.user.findUnique.mockResolvedValue({ name: 'Owner', email: 'owner@example.com' });
+      mockPrismaService.attendance.findMany.mockResolvedValue([
+        {
+          employeeId: 'user-2',
+          date: new Date('2026-06-21T16:00:00.000Z'),
+          deployment: { id: 'deployment-1', name: 'Meralco 2026', client: { id: 'client-1', displayName: 'Meralco', customerName: null } },
+        },
+        { employeeId: 'user-2', date: new Date('2026-06-22T16:00:00.000Z'), deployment: null },
+      ]);
+
+      const result = await service.exportTimesheet('org-1', 'owner-user', { periodStart: '2026-06-22', periodEnd: '2026-06-28' });
+
+      expect(mockPrismaService.attendance.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: {
+          employeeId: { in: ['user-2'] },
+          date: { gte: new Date('2026-06-21T16:00:00.000Z'), lte: new Date('2026-06-27T16:00:00.000Z') },
+        },
+      }));
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(result.buffer as unknown as ExcelJS.Buffer);
+      const details = workbook.getWorksheet('Timesheet Details')!;
+      expect(details.getRow(3).getCell(18).value).toBe('Working for');
+      expect([4, 5, 6].map((row) => details.getRow(row).getCell(18).value)).toEqual(['Meralco', 'Internal', 'No attendance']);
     });
   });
 });

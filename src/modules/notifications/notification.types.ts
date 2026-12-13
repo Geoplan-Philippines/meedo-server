@@ -9,6 +9,9 @@ export const NOTIFICATION_TYPES = {
   timesheetApproved: 'timesheet_approved',
   timesheetRejected: 'timesheet_rejected',
   timesheetEditedByAdmin: 'timesheet_edited_by_admin',
+  attendanceCorrectionRequested: 'attendance_correction_requested',
+  attendanceCorrectionApproved: 'attendance_correction_approved',
+  attendanceCorrectionRejected: 'attendance_correction_rejected',
 } as const;
 export type NotificationType = typeof NOTIFICATION_TYPES[keyof typeof NOTIFICATION_TYPES];
 export interface CreateNotification {

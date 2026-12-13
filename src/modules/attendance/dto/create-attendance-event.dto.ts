@@ -1,4 +1,4 @@
-import { IsDateString, IsIn, IsLatitude, IsLongitude, IsOptional } from 'class-validator';
+import { IsDateString, IsIn, IsLatitude, IsLongitude, IsOptional, IsUUID, ValidateIf } from 'class-validator';
 
 import { MANUAL_EVENT_TYPES, type ManualEventType } from '../constants/attendance.constants';
 
@@ -24,4 +24,12 @@ export class CreateAttendanceEventDTO {
   @IsOptional()
   @IsLongitude()
   longitude?: number;
+
+  /**
+   * "Working for" on a clock-in: a deployment id, or null for Internal. Omit it to
+   * keep the day's current account (later clock-ins of an already-set day).
+   */
+  @ValidateIf((dto: CreateAttendanceEventDTO) => dto.deploymentId !== undefined && dto.deploymentId !== null)
+  @IsUUID('all', { message: 'Choose Internal or one of your active deployments.' })
+  deploymentId?: string | null;
 }

@@ -707,6 +707,7 @@ async function seedAttendanceAndTimesheets(params: {
                 origin: AttendanceOrigin.MANUAL,
                 externalId: `${eventPrefix}in`,
                 timestamp: firstIn,
+                attendanceDate,
               },
               {
                 employeeId: member.id,
@@ -715,6 +716,7 @@ async function seedAttendanceAndTimesheets(params: {
                 origin: AttendanceOrigin.MANUAL,
                 externalId: `${eventPrefix}out`,
                 timestamp: lastOut,
+                attendanceDate,
               },
             ],
           });

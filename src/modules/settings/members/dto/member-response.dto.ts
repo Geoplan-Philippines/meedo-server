@@ -17,6 +17,14 @@ class MemberUserDTO {
   @ApiProperty({ type: [MemberTeamMemberDTO] }) teamMembers!: MemberTeamMemberDTO[];
 }
 
+class MemberDeploymentDTO {
+  @ApiProperty() deploymentId!: string;
+  @ApiProperty() deploymentName!: string;
+  @ApiProperty() clientId!: string;
+  @ApiProperty() clientName!: string;
+  @ApiProperty({ example: '2026-06-30', description: 'Inclusive' }) endDate!: string;
+}
+
 /** A member row in `GET /settings/members`. */
 export class MemberListRowDTO {
   @ApiProperty() id!: string;
@@ -25,4 +33,6 @@ export class MemberListRowDTO {
   @ApiProperty({ enum: ['member', 'admin', 'owner'] }) role!: string;
   @ApiProperty() createdAt!: Date;
   @ApiProperty({ type: MemberUserDTO }) user!: MemberUserDTO;
+  @ApiProperty({ type: [MemberDeploymentDTO], description: 'Client deployments active today; empty means internal today' })
+  deployments!: MemberDeploymentDTO[];
 }

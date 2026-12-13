@@ -18,6 +18,7 @@ The schema is split by domain in `prisma/schema/`. `prisma.config.ts` points at 
   | `crm.prisma` | Leads, newsletter subscribers and campaigns, custom fields, integration keys, webhooks |
   | `notifications.prisma` | Notifications |
   | `audit.prisma` | The unified audit log |
+  | `deployments.prisma` | Client deployments and the people deployed under them |
 
 - An enum goes in the same file as the model that owns it.
 - A model's back-relation fields stay in the other model's file. For example, a new CRM model adds its `Organization` back-relation in `organization.prisma`.

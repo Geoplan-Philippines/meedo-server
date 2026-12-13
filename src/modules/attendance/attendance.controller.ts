@@ -10,6 +10,7 @@ import { CurrentOrganizationId } from '../../common/decorators/current-organizat
 import { AttendanceService } from './attendance.service';
 import { BiometricSyncService } from './biometrics/biometric-sync.service';
 import { CreateAttendanceEventDTO } from './dto/create-attendance-event.dto';
+import { GetActiveDeploymentsQueryDTO } from './dto/get-active-deployments-query.dto';
 import { GetAttendanceHistoryQueryDTO } from './dto/get-attendance-history-query.dto';
 import { GetRosterQueryDTO } from './dto/get-roster-query.dto';
 import {
@@ -22,6 +23,7 @@ import {
   DailyAttendanceSummary,
   EnrichedAttendanceRecord,
   RosterResult,
+  WorkingFor,
 } from './constants/attendance.constants';
 import { BiometricIngestResult } from './biometrics/biometrics.constants';
 
@@ -57,10 +59,24 @@ export class AttendanceController {
   @Post('events')
   async recordAttendanceEvent(
     @Body() body: CreateAttendanceEventDTO,
+    @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') employeeId: string,
   ): Promise<AttendanceEventRecord> {
-    const event = await this.attendanceService.recordAttendanceEvent(employeeId, body);
-    return event;
+    return this.attendanceService.recordAttendanceEvent(organizationId, employeeId, body);
+  }
+
+  /**
+   * Deployments the caller is on for a day (today by default), offered as
+   * "Working for" at clock-in and in corrections. Owners and admins may name
+   * another employee.
+   */
+  @Get('deployments/active')
+  async getActiveDeployments(
+    @Query() query: GetActiveDeploymentsQueryDTO,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') callerId: string,
+  ): Promise<WorkingFor[]> {
+    return this.attendanceService.getActiveDeployments(organizationId, callerId, query);
   }
 
   /** Machine-to-machine receiver used by the on-premise Hikvision sync agent. */

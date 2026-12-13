@@ -2,7 +2,7 @@ import { IsOptional, IsString, IsNotEmpty, IsDateString, IsInt, Min, Max, IsEnum
 import { Type } from 'class-transformer';
 import { AuditModule } from '@prisma/client';
 
-const AUDIT_LOG_MODULES = ['ATTENDANCE', 'TIMESHEET'] as const;
+const AUDIT_LOG_MODULES = ['ATTENDANCE', 'TIMESHEET', 'DEPLOYMENTS'] as const;
 
 export class GetAuditLogsQueryDTO {
   @IsOptional()

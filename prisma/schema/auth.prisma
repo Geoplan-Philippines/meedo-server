@@ -26,6 +26,8 @@ model User {
   timesheetAuditTargets         TimesheetAuditLog[]       @relation("TimesheetAuditTargetUser")
   employeeAuditLogs             AuditLog[]
   scheduleAssignments           EmployeeScheduleAssignment[]
+  deploymentMemberships         DeploymentMember[]
+  attendanceCorrections         AttendanceCorrection[]
 
   @@map("users")
 }

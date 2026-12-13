@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { NOTIFICATION_TYPES, NotificationType } from '../../notifications/notification.types';
 import { assertNotFutureWorkDate } from './timesheet-date';
+import { payrollBucketOf } from './payroll-bucket';
 import { TIMESHEET_DESCRIPTION_MAX_LENGTH } from './timesheet-entry.constants';
 import { GetTimesheetTicketsQueryDTO } from './dto/get-timesheet-tickets-query.dto';
 
@@ -26,6 +27,8 @@ import { UnlockTimesheetPeriodDTO } from './dto/unlock-timesheet-period.dto';
 import { UpdateTimesheetEntryDTO } from './dto/update-timesheet-entry.dto';
 import { assertProjectAssignable } from '../../maintenance/projects/utils/assert-project-assignable';
 import { CLIENT_DISPLAY_NAME_SQL, PROJECT_DISPLAY_NAME_SQL } from '../../maintenance/projects/utils/display-name';
+import { attendanceDayKeyFromCalendarDate, toAttendanceDateString } from '../../attendance/utils/attendance-day.util';
+import { WORKING_FOR_SELECT, toWorkingFor, workingForLabel } from '../../attendance/utils/working-for.util';
 
 const MAX_REGULAR_HOURS_PER_DAY = 9;
 const MAX_TOTAL_HOURS_PER_DAY = 24;
@@ -558,8 +561,11 @@ export class TimesheetService {
       }),
     ]);
 
+    const workingForByDay = await this.loadWorkingForByDay(entries, start, end);
+
     const workbook = buildTimesheetWorkbook({
       entries,
+      workingForByDay,
       periodStart: start,
       periodEnd: end,
       organizationId,
@@ -588,6 +594,30 @@ export class TimesheetService {
       filename,
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     };
+  }
+
+  /**
+   * "Working for" of each person's attendance day in the period, keyed by
+   * `workingForKey`: the client's name, or "Internal".
+   */
+  private async loadWorkingForByDay(
+    entries: TimesheetSummaryEntry[],
+    periodStart: Date,
+    periodEnd: Date,
+  ): Promise<Map<string, string>> {
+    const employeeIds = [...new Set(entries.map((entry) => entry.userId))];
+    if (employeeIds.length === 0) return new Map();
+    const days = await this.prisma.attendance.findMany({
+      where: {
+        employeeId: { in: employeeIds },
+        date: { gte: attendanceDayKeyFromCalendarDate(periodStart), lte: attendanceDayKeyFromCalendarDate(periodEnd) },
+      },
+      select: { employeeId: true, date: true, deployment: { select: WORKING_FOR_SELECT } },
+    });
+    return new Map(days.map((day) => [
+      workingForKey(day.employeeId, toAttendanceDateString(day.date)),
+      workingForLabel(toWorkingFor(day.deployment)),
+    ]));
   }
 
   async getPeriodLock(
@@ -1374,6 +1404,8 @@ function buildTimesheetSummary(
 
 function buildTimesheetWorkbook(options: {
   entries: TimesheetSummaryEntry[];
+  /** "Working for" per person and work date (see `workingForKey`). */
+  workingForByDay: Map<string, string>;
   periodStart: Date;
   periodEnd: Date;
   organizationId: string;
@@ -1397,7 +1429,7 @@ function buildTimesheetWorkbook(options: {
   );
 
   addSummarySheet(workbook, options, summary);
-  addDetailsSheet(workbook, options.entries, options.organizationId);
+  addDetailsSheet(workbook, options.entries, options.organizationId, options.workingForByDay);
   addProjectTotalsSheet(workbook, options.entries);
 
   return workbook;
@@ -1493,11 +1525,7 @@ function payrollBuckets(entries: TimesheetSummaryEntry[]): PayrollBuckets {
   const buckets = emptyPayrollBuckets();
   for (const entry of entries) {
     buckets.hours += entry.hours;
-    if (entry.isOvertime) buckets.ot += entry.hours;
-    else if (entry.isNightDifferential) buckets.nd += entry.hours;
-    else if (entry.workType === 'LEAVE') buckets.lve += entry.hours;
-    else if (entry.workType === 'REST_DAY') buckets.rd += entry.hours;
-    else buckets.rg += entry.hours;
+    buckets[payrollBucketOf(entry)] += entry.hours;
   }
   return {
     rg: roundHours(buckets.rg), ot: roundHours(buckets.ot), rd: roundHours(buckets.rd),
@@ -1506,9 +1534,21 @@ function payrollBuckets(entries: TimesheetSummaryEntry[]): PayrollBuckets {
   };
 }
 
-function addDetailsSheet(workbook: ExcelJS.Workbook, entries: TimesheetSummaryEntry[], organizationId: string): void {
+function workingForKey(userId: string, workDate: string): string {
+  return `${userId}|${workDate}`;
+}
+
+/** Shown when the person has no attendance on the work date, so the day isn't charged anywhere. */
+const NO_ATTENDANCE_LABEL = 'No attendance';
+
+function addDetailsSheet(
+  workbook: ExcelJS.Workbook,
+  entries: TimesheetSummaryEntry[],
+  organizationId: string,
+  workingForByDay: Map<string, string>,
+): void {
   const sheet = workbook.addWorksheet('Timesheet Details', { views: [{ state: 'frozen', ySplit: 3 }] });
-  sheet.mergeCells('A1:Q1');
+  sheet.mergeCells('A1:R1');
   sheet.getCell('A1').value = 'Timesheet Details';
   sheet.getCell('A1').font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
   sheet.getCell('A1').fill = solidFill('1F4E78');
@@ -1532,6 +1572,7 @@ function addDetailsSheet(workbook: ExcelJS.Workbook, entries: TimesheetSummaryEn
     'Employee email',
     'Department/team',
     'Approved at',
+    'Working for',
   ];
   sheet.getRow(3).values = headers;
   styleHeaderRow(sheet.getRow(3));
@@ -1556,6 +1597,7 @@ function addDetailsSheet(workbook: ExcelJS.Workbook, entries: TimesheetSummaryEn
       entry.user.email,
       employeeTeamNames(entry, organizationId),
       entry.approvedAt ? toDateInputValue(entry.approvedAt) : '',
+      workingForByDay.get(workingForKey(entry.userId, toDateInputValue(entry.workDate))) ?? NO_ATTENDANCE_LABEL,
     ];
     row.getCell(10).numFmt = '0.00';
     row.getCell(9).alignment = { wrapText: true, vertical: 'top' };
@@ -1591,6 +1633,7 @@ function addDetailsSheet(workbook: ExcelJS.Workbook, entries: TimesheetSummaryEn
     { width: 34 },
     { width: 22 },
     { width: 14 },
+    { width: 26 },
   ];
 }
 

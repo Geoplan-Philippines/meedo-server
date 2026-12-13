@@ -43,9 +43,9 @@ describe('AttendanceController', () => {
     mockAttendanceService.recordAttendanceEvent.mockResolvedValue(event);
 
     const body = { eventType: AttendanceEventType.FIELD_IN };
-    const result = await controller.recordAttendanceEvent(body, 'employee-1');
+    const result = await controller.recordAttendanceEvent(body, 'org-1', 'employee-1');
 
-    expect(mockAttendanceService.recordAttendanceEvent).toHaveBeenCalledWith('employee-1', body);
+    expect(mockAttendanceService.recordAttendanceEvent).toHaveBeenCalledWith('org-1', 'employee-1', body);
     expect(result).toBe(event);
   });
 

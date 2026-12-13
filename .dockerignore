@@ -1,7 +1,6 @@
 node_modules
 dist
 npm-debug.log
-bun.lockb
 .git
 .env
 .claude

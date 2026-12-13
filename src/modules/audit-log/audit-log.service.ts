@@ -9,7 +9,7 @@ import { GetAuditLogsQueryDTO } from './dto/get-audit-logs-query.dto';
 const EXPORT_ROW_CAP = 10_000;
 const MANILA_TZ = 'Asia/Manila';
 const NO_DEPARTMENT = 'NO_DEPARTMENT';
-const SCOPED_MODULES: AuditModule[] = [AuditModule.ATTENDANCE, AuditModule.TIMESHEET];
+const SCOPED_MODULES: AuditModule[] = [AuditModule.ATTENDANCE, AuditModule.TIMESHEET, AuditModule.DEPLOYMENTS];
 
 const AUDIT_LOG_INCLUDE = {
   actor: {
@@ -30,10 +30,18 @@ function toManilaString(date: Date): string {
   });
 }
 
+const isFieldDiff = (value: unknown): value is { from: unknown; to: unknown } =>
+  value !== null && typeof value === 'object' && 'from' in value && 'to' in value;
+
+/** `field: from → to` for diffs; `field: value` for entries that record plain values. */
 function formatChanges(changes: unknown): string {
   if (!changes || typeof changes !== 'object') return '';
-  return Object.entries(changes as Record<string, { from: unknown; to: unknown }>)
-    .map(([field, diff]) => `${field}: ${JSON.stringify(diff.from)} → ${JSON.stringify(diff.to)}`)
+  return Object.entries(changes as Record<string, unknown>)
+    .map(([field, value]) =>
+      isFieldDiff(value)
+        ? `${field}: ${JSON.stringify(value.from)} → ${JSON.stringify(value.to)}`
+        : `${field}: ${JSON.stringify(value)}`,
+    )
     .join('; ');
 }
 

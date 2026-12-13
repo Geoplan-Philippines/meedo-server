@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AttendanceEventType, AttendanceOrigin, AttendanceSource } from '@prisma/client';
 
@@ -6,6 +6,7 @@ import { AttendanceUpdatesService } from './attendance-updates.service';
 import { AttendanceService } from './attendance.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { ScheduleResolverService } from '../settings/attendance/assignments/resolver/schedule-resolver.service';
+import { AttendanceDaysService } from './days/attendance-days.service';
 
 const EMPLOYEE_ID = 'employee-uuid-1';
 
@@ -43,8 +44,8 @@ const mockTx = {
     findFirst: jest.fn(),
   },
   attendance: {
-    upsert: jest.fn(),
-    deleteMany: jest.fn(),
+    findUnique: jest.fn(),
+    update: jest.fn(),
   },
 };
 
@@ -55,11 +56,34 @@ const mockPrismaService = {
   },
   attendance: {
     findMany: jest.fn(),
+    findFirst: jest.fn(),
     findUnique: jest.fn(),
     count: jest.fn(),
   },
+  deployment: {
+    findMany: jest.fn(),
+  },
+  member: {
+    findFirst: jest.fn(),
+  },
   $transaction: jest.fn(),
 };
+
+const mockDays = { repairEmployeeDays: jest.fn() };
+
+const DEPLOYMENT = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Meralco manpower 2026',
+  client: { id: 'client-1', displayName: null, customerName: 'Manila Electric Company' },
+};
+
+/** The repair outcome for one punch landing on the 2026-06-25 day. */
+function pairedTo(eventId: string, isOrphanOut = false) {
+  return {
+    assignments: new Map([[eventId, { dayKey: new Date(DAY_KEY_ISO), isOrphanOut }]]),
+    affectedDates: ['2026-06-25'],
+  };
+}
 
 describe('AttendanceService', () => {
   let service: AttendanceService;
@@ -71,6 +95,7 @@ describe('AttendanceService', () => {
         { provide: AttendanceUpdatesService, useValue: { notifyEmployees: jest.fn() } },
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: ScheduleResolverService, useValue: mockScheduleResolver },
+        { provide: AttendanceDaysService, useValue: mockDays },
       ],
     }).compile();
 
@@ -85,17 +110,54 @@ describe('AttendanceService', () => {
     );
   });
 
-  describe('recordAttendanceEvent', () => {
-    it('persists a FIELD_IN with the derived source and MANUAL origin', async () => {
-      const createdEvent = { id: 'event-1' };
-      mockTx.attendanceEvent.create.mockResolvedValue(createdEvent);
-      // Only event of the day: it is both the first and the latest event.
-      mockTx.attendanceEvent.findFirst.mockResolvedValue({
-        timestamp: FIRST_IN,
-        eventType: AttendanceEventType.FIELD_IN,
+  describe('getActiveDeployments', () => {
+    const ADMIN_ID = 'admin-uuid-1';
+
+    it("lets an admin list another employee's deployments for a given day", async () => {
+      mockPrismaService.member.findFirst
+        .mockResolvedValueOnce({ role: 'admin' })
+        .mockResolvedValueOnce({ id: 'member-employee' });
+      mockPrismaService.deployment.findMany.mockResolvedValue([DEPLOYMENT]);
+
+      const result = await service.getActiveDeployments(ORGANIZATION_ID, ADMIN_ID, {
+        date: '2026-06-25',
+        employeeId: EMPLOYEE_ID,
       });
 
-      const result = await service.recordAttendanceEvent(EMPLOYEE_ID, {
+      const calendarDate = new Date('2026-06-25T00:00:00.000Z');
+      expect(mockPrismaService.deployment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            organizationId: ORGANIZATION_ID,
+            isArchived: false,
+            startDate: { lte: calendarDate },
+            endDate: { gte: calendarDate },
+            members: { some: { userId: EMPLOYEE_ID, startDate: { lte: calendarDate }, endDate: { gte: calendarDate } } },
+          }),
+        }),
+      );
+      expect(result).toEqual([
+        expect.objectContaining({ deploymentId: DEPLOYMENT.id, clientName: 'Manila Electric Company' }),
+      ]);
+    });
+
+    it("refuses a member asking about someone else's deployments", async () => {
+      mockPrismaService.member.findFirst.mockResolvedValueOnce({ role: 'member' });
+
+      await expect(
+        service.getActiveDeployments(ORGANIZATION_ID, 'someone-else', { employeeId: EMPLOYEE_ID }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mockPrismaService.deployment.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordAttendanceEvent', () => {
+    it('persists a FIELD_IN with the derived source, MANUAL origin and its day, then re-pairs', async () => {
+      const createdEvent = { id: 'event-1' };
+      mockTx.attendanceEvent.create.mockResolvedValue(createdEvent);
+      mockDays.repairEmployeeDays.mockResolvedValue(pairedTo('event-1'));
+
+      const result = await service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
         eventType: AttendanceEventType.FIELD_IN,
         timestamp: FIRST_IN.toISOString(),
       });
@@ -107,129 +169,93 @@ describe('AttendanceService', () => {
           source: AttendanceSource.FIELD,
           origin: AttendanceOrigin.MANUAL,
           timestamp: FIRST_IN,
+          attendanceDate: new Date(DAY_KEY_ISO),
+          deploymentId: null,
         }),
       });
-      expect(result).toBe(createdEvent);
+      expect(mockDays.repairEmployeeDays).toHaveBeenCalledWith(mockTx, EMPLOYEE_ID, FIRST_IN);
+      expect(result).toEqual({ id: 'event-1', attendanceDate: new Date(DAY_KEY_ISO) });
+      // Without a "Working for" choice the day's account is left alone.
+      expect(mockTx.attendance.update).not.toHaveBeenCalled();
     });
 
-    it('computes first-in / last-out / billable hours across merged sources', async () => {
+    it('refuses a clock-out with no clock-in from the last 16 hours', async () => {
+      mockTx.attendanceEvent.create.mockResolvedValue({ id: 'event-out' });
+      mockDays.repairEmployeeDays.mockResolvedValue(pairedTo('event-out', true));
+
+      await expect(
+        service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
+          eventType: AttendanceEventType.OFFICE_OUT,
+          timestamp: LAST_OUT.toISOString(),
+        }),
+      ).rejects.toThrow('No clock-in in the last 16 hours. Request a correction instead.');
+    });
+
+    it('charges the day to the chosen deployment on the first app clock-in', async () => {
+      mockPrismaService.deployment.findMany.mockResolvedValue([DEPLOYMENT]);
+      mockTx.attendanceEvent.create.mockResolvedValue({ id: 'event-1' });
+      mockDays.repairEmployeeDays.mockResolvedValue(pairedTo('event-1'));
+      mockTx.attendanceEvent.findFirst.mockResolvedValue(null);
+      mockTx.attendance.findUnique.mockResolvedValue({ deploymentId: null, deployment: null });
+
+      await service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
+        eventType: AttendanceEventType.FIELD_IN,
+        timestamp: FIRST_IN.toISOString(),
+        deploymentId: DEPLOYMENT.id,
+      });
+
+      expect(mockTx.attendanceEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ deploymentId: DEPLOYMENT.id }),
+      });
+      expect(mockTx.attendance.update).toHaveBeenCalledWith({
+        where: { employeeId_date: { employeeId: EMPLOYEE_ID, date: new Date(DAY_KEY_ISO) } },
+        data: { deploymentId: DEPLOYMENT.id },
+      });
+    });
+
+    it('refuses a different "Working for" once an earlier app clock-in set the day', async () => {
       mockTx.attendanceEvent.create.mockResolvedValue({ id: 'event-2' });
-      // Day already has an 08:00 office tap; the new 17:00 field-out closes it.
-      mockTx.attendanceEvent.findFirst.mockImplementation(({ orderBy }) =>
-        Promise.resolve(
-          orderBy.timestamp === 'asc'
-            ? { timestamp: FIRST_IN }
-            : { timestamp: LAST_OUT, eventType: AttendanceEventType.FIELD_OUT },
-        ),
-      );
+      mockDays.repairEmployeeDays.mockResolvedValue(pairedTo('event-2'));
+      mockTx.attendanceEvent.findFirst.mockResolvedValue({ id: 'event-1' });
+      mockTx.attendance.findUnique.mockResolvedValue({ deploymentId: DEPLOYMENT.id, deployment: DEPLOYMENT });
 
-      await service.recordAttendanceEvent(EMPLOYEE_ID, {
-        eventType: AttendanceEventType.FIELD_OUT,
-        timestamp: LAST_OUT.toISOString(),
-      });
-
-      expect(mockTx.attendance.upsert).toHaveBeenCalledWith({
-        where: { employeeId_date: { employeeId: EMPLOYEE_ID, date: new Date(DAY_KEY_ISO) } },
-        create: {
-          employeeId: EMPLOYEE_ID,
-          date: new Date(DAY_KEY_ISO),
-          firstIn: FIRST_IN,
-          lastOut: LAST_OUT,
-          billableHours: 9,
-        },
-        update: { firstIn: FIRST_IN, lastOut: LAST_OUT, billableHours: 9 },
-      });
-    });
-
-    it('leaves last-out and billable hours null while the session is still open', async () => {
-      mockTx.attendanceEvent.create.mockResolvedValue({ id: 'event-3' });
-      // Only a clock-in so far: the day's latest event is an "in", not an OUT.
-      mockTx.attendanceEvent.findFirst.mockResolvedValue({
-        timestamp: FIRST_IN,
-        eventType: AttendanceEventType.OFFICE_IN,
-      });
-
-      await service.recordAttendanceEvent(EMPLOYEE_ID, {
-        eventType: AttendanceEventType.OFFICE_IN,
-        timestamp: FIRST_IN.toISOString(),
-      });
-
-      expect(mockTx.attendance.upsert).toHaveBeenCalledWith({
-        where: { employeeId_date: { employeeId: EMPLOYEE_ID, date: new Date(DAY_KEY_ISO) } },
-        create: {
-          employeeId: EMPLOYEE_ID,
-          date: new Date(DAY_KEY_ISO),
-          firstIn: FIRST_IN,
-          lastOut: null,
-          billableHours: null,
-        },
-        update: { firstIn: FIRST_IN, lastOut: null, billableHours: null },
-      });
-    });
-
-    it('never seeds first-in from an OUT with no prior IN (no 0-hour record)', async () => {
-      mockTx.attendanceEvent.create.mockResolvedValue({ id: 'event-4' });
-      // The day holds only an OUT: the first-IN lookup excludes OUT types and
-      // finds nothing, so no bogus firstIn == lastOut record is written.
-      mockTx.attendanceEvent.findFirst.mockImplementation(({ orderBy }) =>
-        Promise.resolve(
-          orderBy.timestamp === 'asc'
-            ? null
-            : { timestamp: FIRST_IN, eventType: AttendanceEventType.OFFICE_OUT },
-        ),
-      );
-
-      await service.recordAttendanceEvent(EMPLOYEE_ID, {
-        eventType: AttendanceEventType.OFFICE_OUT,
-        timestamp: FIRST_IN.toISOString(),
-      });
-
-      const firstInLookup = mockTx.attendanceEvent.findFirst.mock.calls.find(
-        ([args]) => args.orderBy.timestamp === 'asc',
-      )?.[0];
-      expect(firstInLookup.where.eventType).toEqual({
-        notIn: [
-          AttendanceEventType.OFFICE_OUT,
-          AttendanceEventType.FIELD_OUT,
-          AttendanceEventType.WFH_OUT,
-        ],
-      });
-      expect(mockTx.attendance.upsert).not.toHaveBeenCalled();
-      expect(mockTx.attendance.deleteMany).toHaveBeenCalledWith({
-        where: { employeeId: EMPLOYEE_ID, date: new Date(DAY_KEY_ISO) },
-      });
-    });
-
-    it('anchors first-in to the earliest genuine IN, not an earlier orphan OUT', async () => {
-      mockTx.attendanceEvent.create.mockResolvedValue({ id: 'event-5' });
-      // Timeline: an early orphan OUT, then the real 08:00 IN, then the 17:00
-      // OUT. The OUT-excluding asc lookup returns the 08:00 IN as firstIn, so
-      // billable hours run from the real clock-in, not the stray OUT.
-      mockTx.attendanceEvent.findFirst.mockImplementation(({ orderBy }) =>
-        Promise.resolve(
-          orderBy.timestamp === 'asc'
-            ? { timestamp: FIRST_IN }
-            : { timestamp: LAST_OUT, eventType: AttendanceEventType.OFFICE_OUT },
-        ),
-      );
-
-      await service.recordAttendanceEvent(EMPLOYEE_ID, {
-        eventType: AttendanceEventType.OFFICE_OUT,
-        timestamp: LAST_OUT.toISOString(),
-      });
-
-      expect(mockTx.attendance.upsert).toHaveBeenCalledWith(
-        expect.objectContaining({
-          update: { firstIn: FIRST_IN, lastOut: LAST_OUT, billableHours: 9 },
+      await expect(
+        service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
+          eventType: AttendanceEventType.OFFICE_IN,
+          timestamp: LAST_OUT.toISOString(),
+          deploymentId: null,
         }),
-      );
+      ).rejects.toThrow(ConflictException);
+      expect(mockTx.attendance.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects a deployment the person is not on that day', async () => {
+      mockPrismaService.deployment.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
+          eventType: AttendanceEventType.FIELD_IN,
+          timestamp: FIRST_IN.toISOString(),
+          deploymentId: DEPLOYMENT.id,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects "Working for" on a clock-out', async () => {
+      await expect(
+        service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
+          eventType: AttendanceEventType.FIELD_OUT,
+          deploymentId: DEPLOYMENT.id,
+        }),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('rejects a future timestamp', async () => {
       const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
       await expect(
-        service.recordAttendanceEvent(EMPLOYEE_ID, {
+        service.recordAttendanceEvent(ORGANIZATION_ID, EMPLOYEE_ID, {
           eventType: AttendanceEventType.WFH_IN,
           timestamp: future,
         }),
@@ -244,8 +270,9 @@ describe('AttendanceService', () => {
       const record = {
         id: 'att-1', employeeId: EMPLOYEE_ID, billableHours: 9,
         date: new Date(DAY_KEY_ISO), firstIn: FIRST_IN, lastOut: LAST_OUT,
+        sessionOpenedAt: null, deploymentId: DEPLOYMENT.id,
       };
-      mockPrismaService.attendance.findMany.mockResolvedValue([record]);
+      mockPrismaService.attendance.findMany.mockResolvedValue([{ ...record, deployment: DEPLOYMENT }]);
       mockPrismaService.attendance.count.mockResolvedValue(1);
 
       const result = await service.getMyAttendanceHistory(ORGANIZATION_ID, EMPLOYEE_ID, { page: 1, limit: 10 });
@@ -254,7 +281,17 @@ describe('AttendanceService', () => {
         expect.objectContaining({ where: { employeeId: EMPLOYEE_ID }, skip: 0, take: 10 }),
       );
       expect(result.data).toMatchObject([
-        { ...record, status: { status: 'present_unscheduled', workedHours: 9, lateMinutes: 0 } },
+        {
+          ...record,
+          workingFor: {
+            deploymentId: DEPLOYMENT.id,
+            deploymentName: DEPLOYMENT.name,
+            clientId: 'client-1',
+            clientName: 'Manila Electric Company',
+          },
+          missingTimeOut: false,
+          status: { status: 'present_unscheduled', workedHours: 9, lateMinutes: 0 },
+        },
       ]);
       expect(result.meta.total).toBe(1);
     });
@@ -278,24 +315,63 @@ describe('AttendanceService', () => {
 
   describe('getDailyAttendance', () => {
     it('merges the computed record with its ordered timeline', async () => {
-      const events = [{ id: 'e1' }, { id: 'e2' }];
+      const events = [
+        { id: 'e1', eventType: AttendanceEventType.FIELD_IN, origin: AttendanceOrigin.MANUAL, voidedAt: null },
+        { id: 'e2', eventType: AttendanceEventType.FIELD_OUT, origin: AttendanceOrigin.MANUAL, voidedAt: null },
+      ];
       mockPrismaService.attendance.findUnique.mockResolvedValue({
         firstIn: FIRST_IN,
         lastOut: LAST_OUT,
         billableHours: 9,
+        sessionOpenedAt: null,
+        deployment: null,
       });
       mockPrismaService.attendanceEvent.findMany.mockResolvedValue(events);
 
       const result = await service.getDailyAttendance(ORGANIZATION_ID, EMPLOYEE_ID, '2026-06-25');
 
+      expect(mockPrismaService.attendanceEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { employeeId: EMPLOYEE_ID, attendanceDate: new Date(DAY_KEY_ISO) } }),
+      );
       expect(result).toMatchObject({
         date: new Date(DAY_KEY_ISO),
         firstIn: FIRST_IN,
         lastOut: LAST_OUT,
         billableHours: 9,
         status: { status: 'present_unscheduled', workedHours: 9, lateMinutes: 0 },
+        workingFor: null,
+        isWorkingForLocked: true,
+        missingTimeOut: false,
         events,
       });
+    });
+
+    it('shows an overnight day still in progress instead of today', async () => {
+      mockPrismaService.attendance.findFirst.mockResolvedValue({ date: new Date(DAY_KEY_ISO) });
+      mockPrismaService.attendance.findUnique.mockResolvedValue(null);
+      mockPrismaService.attendanceEvent.findMany.mockResolvedValue([]);
+
+      const result = await service.getDailyAttendance(ORGANIZATION_ID, EMPLOYEE_ID);
+
+      expect(result.date).toEqual(new Date(DAY_KEY_ISO));
+      expect(mockPrismaService.attendance.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ employeeId: EMPLOYEE_ID }) }),
+      );
+    });
+
+    it('flags a session open for more than 16 hours as missing its time-out', async () => {
+      mockPrismaService.attendance.findUnique.mockResolvedValue({
+        firstIn: FIRST_IN,
+        lastOut: null,
+        billableHours: null,
+        sessionOpenedAt: new Date(Date.now() - 17 * 60 * 60 * 1000),
+        deployment: null,
+      });
+      mockPrismaService.attendanceEvent.findMany.mockResolvedValue([]);
+
+      const result = await service.getDailyAttendance(ORGANIZATION_ID, EMPLOYEE_ID, '2026-06-25');
+
+      expect(result.missingTimeOut).toBe(true);
     });
 
     it('returns null computed fields when no record exists', async () => {

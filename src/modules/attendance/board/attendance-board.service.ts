@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../core/database/prisma.service';
 import { ScheduleResolverService } from '../../settings/attendance/assignments/resolver/schedule-resolver.service';
-import { ATTENDANCE_TIMEZONE_OFFSET_MINUTES, OUT_EVENT_TYPES } from '../constants/attendance.constants';
+import { ATTENDANCE_TIMEZONE_OFFSET_MINUTES, MAX_SESSION_MS } from '../constants/attendance.constants';
 import {
   getAttendanceDayKey,
   getAttendanceDayRange,
@@ -277,7 +277,7 @@ export class AttendanceBoardService {
         where: { employeeId: { in: employeeIds }, date: dayKey },
         select: { employeeId: true, firstIn: true, lastOut: true, billableHours: true },
       }),
-      this.openSessionEmployeeIds(employeeIds),
+      this.openSessionEmployeeIds(employeeIds, now),
     ]);
 
     const recordByEmployee = new Map(records.map((record) => [record.employeeId, record]));
@@ -305,31 +305,21 @@ export class AttendanceBoardService {
   }
 
   /**
-   * Employees with an open session right now (their latest event today is not a
-   * clock-out). A bare biometric tap counts as open, matching the auto-clock-out
-   * engine: a tap marks presence until an explicit OUT closes it.
+   * Employees clocked in right now: a day whose session opened in the last 16
+   * hours and has not been clocked out. An overnight shift counts on its clock-in
+   * day, and a session open longer than that reads as "Missing time-out" instead.
    */
-  private async openSessionEmployeeIds(employeeIds: string[]): Promise<Set<string>> {
+  private async openSessionEmployeeIds(employeeIds: string[], now: Date): Promise<Set<string>> {
     if (employeeIds.length === 0) return new Set();
 
-    const { start, end } = getAttendanceDayRange(getAttendanceDayKey(new Date()));
-    const events = await this.prisma.attendanceEvent.findMany({
-      where: { employeeId: { in: employeeIds }, timestamp: { gte: start, lt: end } },
-      orderBy: { timestamp: 'asc' },
-      select: { employeeId: true, eventType: true },
+    const open = await this.prisma.attendance.findMany({
+      where: {
+        employeeId: { in: employeeIds },
+        sessionOpenedAt: { gte: new Date(now.getTime() - MAX_SESSION_MS) },
+      },
+      select: { employeeId: true },
     });
-
-    // Ascending order means the last write per employee is their latest event.
-    const latestByEmployee = new Map<string, (typeof events)[number]['eventType']>();
-    for (const event of events) {
-      latestByEmployee.set(event.employeeId, event.eventType);
-    }
-
-    const open = new Set<string>();
-    for (const [employeeId, eventType] of latestByEmployee) {
-      if (!OUT_EVENT_TYPES.has(eventType)) open.add(employeeId);
-    }
-    return open;
+    return new Set(open.map((day) => day.employeeId));
   }
 
   /**

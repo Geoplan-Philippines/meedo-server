@@ -1,8 +1,8 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { AttendanceEventType, AttendanceOrigin, AttendanceSource, Prisma } from '@prisma/client';
@@ -10,45 +10,64 @@ import { AttendanceEventType, AttendanceOrigin, AttendanceSource, Prisma } from 
 import { PrismaService } from '../../core/database/prisma.service';
 import { PaginatedResponse, buildPaginationMeta } from 'src/common/responses/paginated-api.response';
 import {
+  AttendanceUpdateTarget,
   BiometricIngestResult,
   BiometricTap,
   OFFICE_LOCATION,
 } from './biometrics/biometrics.constants';
 import { CreateAttendanceEventDTO } from './dto/create-attendance-event.dto';
+import { GetActiveDeploymentsQueryDTO } from './dto/get-active-deployments-query.dto';
 import { GetAttendanceHistoryQueryDTO } from './dto/get-attendance-history-query.dto';
-import { GetRosterQueryDTO } from './dto/get-roster-query.dto';
+import { GetRosterQueryDTO, WORKING_FOR_INTERNAL } from './dto/get-roster-query.dto';
 import {
+  APP_IN_EVENT_TYPES,
+  APP_PUNCH_ORIGINS,
   AttendanceEventRecord,
-  AttendanceRecord,
   DailyAttendanceSummary,
   EnrichedAttendanceRecord,
   EVENT_TYPE_SOURCE,
+  MAX_SESSION_MS,
   ORG_MANAGER_ROLES,
-  OUT_EVENT_TYPES,
   RosterEntry,
   RosterResult,
-  SOURCE_AUTO_OUT_EVENT,
+  WorkingFor,
 } from './constants/attendance.constants';
 import {
-  computeBillableHours,
   getAttendanceDayKey,
   getAttendanceDayRange,
-  getAutoClockOutInstant,
   parseAttendanceDate,
-  toCompanyOffsetIso,
+  toAttendanceDateString,
+  toCalendarDate,
 } from './utils/attendance-day.util';
 import { AttendanceUpdatesService } from './attendance-updates.service';
+import { AttendanceDaysService, isMissingTimeOut } from './days/attendance-days.service';
 import { deriveDayStatus } from './utils/attendance-status.util';
+import {
+  WORKING_FOR_SELECT,
+  WorkingForDeployment,
+  assertDeploymentActiveForEmployee,
+  findActiveDeployments,
+  toWorkingFor,
+  workingForLabel,
+} from './utils/working-for.util';
 import { ScheduleResolverService } from '../settings/attendance/assignments/resolver/schedule-resolver.service';
+
+/** Biometric batches can touch many employees; give their re-pairing room to finish. */
+const INGEST_TRANSACTION_TIMEOUT_MS = 20_000;
+
+const ATTENDANCE_WITH_DEPLOYMENT = {
+  deployment: { select: WORKING_FOR_SELECT },
+} satisfies Prisma.AttendanceInclude;
+
+type AttendanceWithDeployment = Prisma.AttendanceGetPayload<{ include: typeof ATTENDANCE_WITH_DEPLOYMENT }>;
 
 @Injectable()
 export class AttendanceService {
-  private readonly logger = new Logger(AttendanceService.name);
-
   constructor(
     private prisma: PrismaService,
     private scheduleResolver: ScheduleResolverService,
     private readonly updates: AttendanceUpdatesService,
+    private readonly days: AttendanceDaysService,
   ) {}
 
   async getRegisteredBiometricIds(): Promise<string[]> {
@@ -62,48 +81,127 @@ export class AttendanceService {
   }
 
   /**
-   * Record a manual field/WFH event for the employee and recompute the affected
-   * day so `firstIn` / `lastOut` / `billableHours` stay materialized. The event
-   * and the recompute are atomic. A failed recompute rolls back the event.
+   * Deployments a person is on for a calendar day (today by default), for the
+   * "Working for" choice at clock-in and in corrections. Only owners and admins
+   * may look up someone else.
+   */
+  async getActiveDeployments(
+    organizationId: string,
+    callerId: string,
+    query: GetActiveDeploymentsQueryDTO = {},
+  ): Promise<WorkingFor[]> {
+    const employeeId = query.employeeId ?? callerId;
+    await this.assertCanViewEmployee(organizationId, callerId, employeeId);
+    const calendarDate = query.date ? toCalendarDate(parseAttendanceDate(query.date)) : toCalendarDate(new Date());
+    const deployments = await findActiveDeployments(this.prisma, organizationId, employeeId, calendarDate);
+    return deployments.map((deployment) => toWorkingFor(deployment)!);
+  }
+
+  /**
+   * Record an app punch and re-pair the employee's days, atomically. A clock-out
+   * with no clock-in from the last 16 hours is refused. The first app clock-in of
+   * a day sets its "Working for"; a later clock-in that names a different account
+   * is refused, since a day belongs to one account.
    */
   async recordAttendanceEvent(
+    organizationId: string,
     employeeId: string,
     body: CreateAttendanceEventDTO,
   ): Promise<AttendanceEventRecord> {
     const timestamp = this.resolveEventTimestamp(body.timestamp);
-    const source = EVENT_TYPE_SOURCE[body.eventType];
+    const isClockIn = APP_IN_EVENT_TYPES.has(body.eventType);
+    if (!isClockIn && body.deploymentId !== undefined) {
+      throw new BadRequestException('Choose "Working for" on a clock-in, not a clock-out.');
+    }
+    const chosen = body.deploymentId
+      ? await assertDeploymentActiveForEmployee(this.prisma, organizationId, employeeId, body.deploymentId, toCalendarDate(timestamp))
+      : null;
 
-    const recorded = await this.prisma.$transaction(async (tx) => {
-      const event = await tx.attendanceEvent.create({
+    const { event, affectedDates } = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.attendanceEvent.create({
         data: {
           employeeId,
           eventType: body.eventType,
-          source,
+          source: EVENT_TYPE_SOURCE[body.eventType],
           origin: AttendanceOrigin.MANUAL,
           timestamp,
+          attendanceDate: getAttendanceDayKey(timestamp),
+          deploymentId: chosen?.id ?? null,
           latitude: body.latitude,
           longitude: body.longitude,
         },
       });
 
-      await this.recomputeAttendanceDay(tx, employeeId, getAttendanceDayKey(timestamp));
+      const outcome = await this.days.repairEmployeeDays(tx, employeeId, timestamp);
+      const assignment = outcome.assignments.get(created.id)!;
+      if (assignment.isOrphanOut) {
+        throw new BadRequestException('No clock-in in the last 16 hours. Request a correction instead.');
+      }
+      if (isClockIn && body.deploymentId !== undefined) {
+        await this.applyChosenWorkingFor(tx, employeeId, created.id, assignment.dayKey, chosen);
+      }
 
-      return event;
+      return {
+        event: { ...created, attendanceDate: assignment.dayKey },
+        affectedDates: outcome.affectedDates,
+      };
     });
-    await this.updates.notifyEmployees('manual', [{ employeeId, date: toCompanyOffsetIso(getAttendanceDayKey(timestamp)).slice(0, 10) }]);
-    return recorded;
+
+    await this.updates.notifyEmployees('manual', affectedDates.map((date) => ({ employeeId, date })));
+    return event;
+  }
+
+  /**
+   * Set the day's account from this clock-in, unless an earlier app clock-in already
+   * set it. Naming a different account than the one already set is a conflict.
+   */
+  private async applyChosenWorkingFor(
+    tx: Prisma.TransactionClient,
+    employeeId: string,
+    eventId: string,
+    dayKey: Date,
+    chosen: WorkingForDeployment | null,
+  ): Promise<void> {
+    const [earlierAppClockIn, day] = await Promise.all([
+      tx.attendanceEvent.findFirst({
+        where: {
+          employeeId,
+          attendanceDate: dayKey,
+          voidedAt: null,
+          id: { not: eventId },
+          eventType: { in: [...APP_IN_EVENT_TYPES] },
+          origin: { in: [...APP_PUNCH_ORIGINS] },
+        },
+        select: { id: true },
+      }),
+      tx.attendance.findUnique({
+        where: { employeeId_date: { employeeId, date: dayKey } },
+        include: ATTENDANCE_WITH_DEPLOYMENT,
+      }),
+    ]);
+
+    if (earlierAppClockIn) {
+      if ((day?.deploymentId ?? null) !== (chosen?.id ?? null)) {
+        throw new ConflictException(
+          `This day is already recorded as working for ${workingForLabel(toWorkingFor(day?.deployment))}. Request a correction to change it.`,
+        );
+      }
+      return;
+    }
+    await tx.attendance.update({
+      where: { employeeId_date: { employeeId, date: dayKey } },
+      data: { deploymentId: chosen?.id ?? null },
+    });
   }
 
   /**
    * Idempotently ingest raw biometric door taps as `OFFICE_ACCESS` events and
-   * recompute every affected day. Taps whose `externalId` already exists are
+   * re-pair every affected employee. Taps whose `externalId` already exists are
    * skipped, so overlapping poll windows never double-count; taps for unknown
    * biometric IDs are ignored. Returns the number of new events stored.
    *
-   * A tap is just a presence mark: the day's first tap becomes `firstIn`, but a
-   * bare tap never closes the day, so `lastOut` stays null until an explicit OUT
-   * or the auto-clock-out at the cutoff. A lone tap with no closing punch stays
-   * "open" and is auto-clocked-out at the cutoff hour.
+   * A tap is just a presence mark: it can start a day, but it never closes one and
+   * never reopens a day already clocked out.
    */
   async ingestBiometricAccess(taps: BiometricTap[]): Promise<number> {
     return (await this.ingestBiometricAccessDetailed(taps)).ingested;
@@ -145,35 +243,12 @@ export class AttendanceService {
     });
     const knownByExternalId = new Map(known.map((item) => [item.tap.externalId, item]));
 
-    const created = known.length === 0 ? [] : await this.prisma.$transaction(async (tx) => {
-      const rows = await tx.attendanceEvent.createManyAndReturn({
-        data: known.map(({ tap, employeeId }) => ({
-          employeeId,
-          eventType: AttendanceEventType.OFFICE_ACCESS,
-          source: AttendanceSource.OFFICE,
-          origin: AttendanceOrigin.BIOMETRICS,
-          timestamp: tap.timestamp,
-          externalId: tap.externalId,
-          latitude: OFFICE_LOCATION.latitude,
-          longitude: OFFICE_LOCATION.longitude,
-        })),
-        skipDuplicates: true,
-        select: { externalId: true, employeeId: true, timestamp: true },
-      });
-
-      const affectedDays = new Map<string, { employeeId: string; dayKey: Date }>();
-      for (const row of rows) {
-        const dayKey = getAttendanceDayKey(row.timestamp);
-        affectedDays.set(`${row.employeeId}:${dayKey.getTime()}`, {
-          employeeId: row.employeeId,
-          dayKey,
-        });
-      }
-      for (const { employeeId, dayKey } of affectedDays.values()) {
-        await this.recomputeAttendanceDay(tx, employeeId, dayKey);
-      }
-      return rows;
-    });
+    const { created, affected } = known.length === 0
+      ? { created: [], affected: [] }
+      : await this.prisma.$transaction(
+          (tx) => this.storeBiometricTaps(tx, known),
+          { timeout: INGEST_TRANSACTION_TIMEOUT_MS },
+        );
 
     const createdIds = new Set(created.map((row) => row.externalId));
     const results = unique.map((tap) => {
@@ -188,10 +263,6 @@ export class AttendanceService {
         status: createdIds.has(tap.externalId) ? 'ingested' as const : 'duplicate' as const,
       };
     });
-    const affected = created.map((row) => ({
-      employeeId: row.employeeId,
-      date: toCompanyOffsetIso(getAttendanceDayKey(row.timestamp)).slice(0, 10),
-    }));
 
     await this.updates.notifyEmployees('biometric', affected);
     return {
@@ -199,107 +270,43 @@ export class AttendanceService {
       duplicates: results.filter((result) => result.status === 'duplicate').length,
       unknown: results.filter((result) => result.status === 'unknown_biometrics_id').length,
       results,
-      affected: [...new Map(affected.map((target) => [
-        `${target.employeeId}:${target.date}`,
-        target,
-      ])).values()],
+      affected,
     };
   }
 
-  /**
-   * Close out every employee still clocked in for the current local day by
-   * stamping a system OUT at the auto-clock-out cutoff (18:00 Asia/Manila).
-   *
-   * Only sessions whose latest event is still an "in" and falls before the
-   * cutoff are closed. Anyone who already clocked out, or who later punches out
-   * past 18:00, keeps their real `lastOut`, since the recompute takes the
-   * timestamp of the day's latest OUT event. Re-running is safe: an auto-closed
-   * day's latest event is now an OUT, so it is skipped. Returns the number of
-   * sessions closed.
-   */
-  async runAutoClockOut(now: Date = new Date()): Promise<number> {
-    const dayKey = getAttendanceDayKey(now);
-    const { start, end } = getAttendanceDayRange(dayKey);
-    const cutoff = getAutoClockOutInstant(now);
-
-    const events = await this.prisma.attendanceEvent.findMany({
-      where: { timestamp: { gte: start, lt: end } },
-      orderBy: { timestamp: 'asc' },
-      select: { employeeId: true, eventType: true, source: true, timestamp: true },
+  /** Insert the taps, then re-pair each employee from their earliest new tap. */
+  private async storeBiometricTaps(
+    tx: Prisma.TransactionClient,
+    known: { tap: BiometricTap; employeeId: string }[],
+  ): Promise<{ created: { externalId: string | null }[]; affected: AttendanceUpdateTarget[] }> {
+    const rows = await tx.attendanceEvent.createManyAndReturn({
+      data: known.map(({ tap, employeeId }) => ({
+        employeeId,
+        eventType: AttendanceEventType.OFFICE_ACCESS,
+        source: AttendanceSource.OFFICE,
+        origin: AttendanceOrigin.BIOMETRICS,
+        timestamp: tap.timestamp,
+        attendanceDate: getAttendanceDayKey(tap.timestamp),
+        externalId: tap.externalId,
+        latitude: OFFICE_LOCATION.latitude,
+        longitude: OFFICE_LOCATION.longitude,
+      })),
+      skipDuplicates: true,
+      select: { externalId: true, employeeId: true, timestamp: true },
     });
 
-    // Events are ordered ascending, so the last write per employee is their
-    // latest event of the day.
-    const latestByEmployee = new Map<string, (typeof events)[number]>();
-    for (const event of events) {
-      latestByEmployee.set(event.employeeId, event);
+    const earliestByEmployee = new Map<string, Date>();
+    for (const row of rows) {
+      const earliest = earliestByEmployee.get(row.employeeId);
+      if (!earliest || row.timestamp < earliest) earliestByEmployee.set(row.employeeId, row.timestamp);
     }
 
-    let closed = 0;
-    for (const [employeeId, latest] of latestByEmployee) {
-      if (!this.isOpenSession(latest.eventType, latest.timestamp, cutoff)) {
-        continue;
-      }
-      if (await this.createAutoClockOut(employeeId, latest.source, cutoff, dayKey)) {
-        closed += 1;
-        await this.updates.notifyEmployees('auto-clock-out', [{ employeeId, date: toCompanyOffsetIso(dayKey).slice(0, 10) }]);
-      }
+    const affected: AttendanceUpdateTarget[] = [];
+    for (const [employeeId, from] of earliestByEmployee) {
+      const outcome = await this.days.repairEmployeeDays(tx, employeeId, from);
+      affected.push(...outcome.affectedDates.map((date) => ({ employeeId, date })));
     }
-
-    if (closed > 0) {
-      this.logger.log(`Auto-clocked out ${closed} open session(s) at ${cutoff.toISOString()}.`);
-    }
-    return closed;
-  }
-
-  /**
-   * A session is still open when its latest event is not an OUT and falls before
-   * the cutoff. A bare `OFFICE_ACCESS` biometric tap is intentionally "open": a
-   * door tap marks presence but never closes the day, so someone who tapped in
-   * and forgot to clock out is auto-closed at the cutoff hour rather than left
-   * dangling. Only the explicit OUT types in `OUT_EVENT_TYPES` end a session.
-   */
-  private isOpenSession(eventType: AttendanceEventType, timestamp: Date, cutoff: Date): boolean {
-    return !OUT_EVENT_TYPES.has(eventType) && timestamp < cutoff;
-  }
-
-  /**
-   * Persist the system OUT and recompute the day atomically. Returns whether an
-   * OUT was actually written: the bulk read in `runAutoClockOut` can go stale if
-   * the employee punches out between that read and here, so the latest event is
-   * re-checked inside the transaction and the AUTO OUT is skipped if the session
-   * is no longer open. That avoids a phantom AUTO entry next to a real punch-out.
-   */
-  private async createAutoClockOut(
-    employeeId: string,
-    source: AttendanceSource,
-    cutoff: Date,
-    dayKey: Date,
-  ): Promise<boolean> {
-    const { start, end } = getAttendanceDayRange(dayKey);
-
-    return this.prisma.$transaction(async (tx) => {
-      const latest = await tx.attendanceEvent.findFirst({
-        where: { employeeId, timestamp: { gte: start, lt: end } },
-        orderBy: { timestamp: 'desc' },
-        select: { eventType: true, timestamp: true },
-      });
-      if (!latest || !this.isOpenSession(latest.eventType, latest.timestamp, cutoff)) {
-        return false;
-      }
-
-      await tx.attendanceEvent.create({
-        data: {
-          employeeId,
-          eventType: SOURCE_AUTO_OUT_EVENT[source],
-          source,
-          origin: AttendanceOrigin.AUTO,
-          timestamp: cutoff,
-        },
-      });
-      await this.recomputeAttendanceDay(tx, employeeId, dayKey);
-      return true;
-    });
+    return { created: rows, affected };
   }
 
   /** Paginated list of the employee's computed daily attendance, newest first, each graded against its schedule. */
@@ -319,6 +326,7 @@ export class AttendanceService {
     const [records, total] = await Promise.all([
       this.prisma.attendance.findMany({
         where,
+        include: ATTENDANCE_WITH_DEPLOYMENT,
         orderBy: { date: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
@@ -338,12 +346,11 @@ export class AttendanceService {
   private async gradeRecords(
     organizationId: string,
     employeeId: string,
-    records: AttendanceRecord[],
+    records: AttendanceWithDeployment[],
   ): Promise<EnrichedAttendanceRecord[]> {
     if (records.length === 0) return [];
 
-    const dateOf = (record: AttendanceRecord): string =>
-      toCompanyOffsetIso(record.date).slice(0, 10);
+    const dateOf = (record: AttendanceWithDeployment): string => toAttendanceDateString(record.date);
 
     const effectiveByDate = await this.scheduleResolver.resolveEffectiveForDates(
       organizationId,
@@ -351,10 +358,14 @@ export class AttendanceService {
       records.map(dateOf),
     );
 
-    return records.map((record) => {
-      const effective = effectiveByDate.get(dateOf(record))!;
+    const now = new Date();
+    return records.map((attendance) => {
+      const { deployment, ...record } = attendance;
+      const effective = effectiveByDate.get(dateOf(attendance))!;
       return {
         ...record,
+        workingFor: toWorkingFor(deployment),
+        missingTimeOut: isMissingTimeOut(record.sessionOpenedAt, now),
         status: deriveDayStatus(effective, {
           firstIn: record.firstIn,
           lastOut: record.lastOut,
@@ -391,28 +402,28 @@ export class AttendanceService {
   }
 
   /**
-   * Computed attendance for a single day (defaults to today), including the
-   * underlying ordered timeline so the client can show how first-in/last-out
-   * were derived.
+   * Computed attendance for a single day, including its ordered punches (voided
+   * ones marked) so the client can show how first-in/last-out were derived.
+   * Without a date it shows the current day: a day whose session opened in the
+   * last 16 hours (an overnight shift) wins over today's calendar date.
    */
   async getDailyAttendance(
     organizationId: string,
     employeeId: string,
     date?: string,
   ): Promise<DailyAttendanceSummary> {
-    const dayKey = date ? parseAttendanceDate(date) : getAttendanceDayKey(new Date());
-    const { start, end } = getAttendanceDayRange(dayKey);
-    const dateStr = toCompanyOffsetIso(dayKey).slice(0, 10);
+    const dayKey = date ? parseAttendanceDate(date) : await this.resolveCurrentDayKey(employeeId);
 
     const [attendance, events, effective] = await Promise.all([
       this.prisma.attendance.findUnique({
         where: { employeeId_date: { employeeId, date: dayKey } },
+        include: ATTENDANCE_WITH_DEPLOYMENT,
       }),
       this.prisma.attendanceEvent.findMany({
-        where: { employeeId, timestamp: { gte: start, lt: end } },
-        orderBy: { timestamp: 'asc' },
+        where: { employeeId, attendanceDate: dayKey },
+        orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
       }),
-      this.scheduleResolver.resolveEffective(organizationId, employeeId, dateStr),
+      this.scheduleResolver.resolveEffective(organizationId, employeeId, toAttendanceDateString(dayKey)),
     ]);
 
     const firstIn = attendance?.firstIn ?? null;
@@ -425,8 +436,24 @@ export class AttendanceService {
       lastOut,
       billableHours,
       status: deriveDayStatus(effective, { firstIn, lastOut, billableHours }),
+      workingFor: toWorkingFor(attendance?.deployment),
+      isWorkingForLocked: events.some((event) =>
+        !event.voidedAt && APP_IN_EVENT_TYPES.has(event.eventType) && APP_PUNCH_ORIGINS.includes(event.origin),
+      ),
+      missingTimeOut: isMissingTimeOut(attendance?.sessionOpenedAt ?? null),
       events,
     };
+  }
+
+  /** The day still in progress (session opened in the last 16 h), else today. */
+  private async resolveCurrentDayKey(employeeId: string): Promise<Date> {
+    const now = new Date();
+    const open = await this.prisma.attendance.findFirst({
+      where: { employeeId, sessionOpenedAt: { gte: new Date(now.getTime() - MAX_SESSION_MS) } },
+      orderBy: { date: 'desc' },
+      select: { date: true },
+    });
+    return open?.date ?? getAttendanceDayKey(now);
   }
 
   /**
@@ -440,9 +467,9 @@ export class AttendanceService {
     callerId: string,
     query: GetRosterQueryDTO,
   ): Promise<RosterResult> {
-    const { page, limit, date, search } = query;
+    const { page, limit, date, search, workingFor } = query;
     const dayKey = date ? parseAttendanceDate(date) : getAttendanceDayKey(new Date());
-    const dateStr = toCompanyOffsetIso(dayKey).slice(0, 10);
+    const dateStr = toAttendanceDateString(dayKey);
     const manager = await this.isOrgManager(callerId, organizationId);
 
     const employee: Prisma.UserWhereInput = manager
@@ -460,7 +487,11 @@ export class AttendanceService {
         }
       : { id: callerId, members: { some: { organizationId } } };
 
-    const where: Prisma.AttendanceWhereInput = { date: dayKey, employee };
+    const where: Prisma.AttendanceWhereInput = {
+      date: dayKey,
+      employee,
+      ...this.buildWorkingForFilter(workingFor),
+    };
 
     const [records, total] = await Promise.all([
       this.prisma.attendance.findMany({
@@ -469,6 +500,8 @@ export class AttendanceService {
           firstIn: true,
           lastOut: true,
           billableHours: true,
+          sessionOpenedAt: true,
+          deployment: { select: WORKING_FOR_SELECT },
           employee: {
             select: {
               id: true,
@@ -496,6 +529,7 @@ export class AttendanceService {
       dateStr,
     );
 
+    const now = new Date();
     const data: RosterEntry[] = records.map((record) => {
       const effective = effectiveByUser.get(record.employee.id)!;
       return {
@@ -507,6 +541,8 @@ export class AttendanceService {
         firstIn: record.firstIn,
         lastOut: record.lastOut,
         clockedHours: record.billableHours,
+        workingFor: toWorkingFor(record.deployment),
+        missingTimeOut: isMissingTimeOut(record.sessionOpenedAt, now),
         status: deriveDayStatus(effective, {
           firstIn: record.firstIn,
           lastOut: record.lastOut,
@@ -519,6 +555,13 @@ export class AttendanceService {
       data,
       meta: { ...buildPaginationMeta(total, page, limit), viewerIsManager: manager },
     };
+  }
+
+  /** `internal` keeps Internal days; a client id keeps days charged to that client's deployments. */
+  private buildWorkingForFilter(workingFor: string | undefined): Prisma.AttendanceWhereInput {
+    if (!workingFor) return {};
+    if (workingFor === WORKING_FOR_INTERNAL) return { deploymentId: null };
+    return { deployment: { clientId: workingFor } };
   }
 
   /** A single employee's day timeline for the roster drill-down. */
@@ -587,66 +630,6 @@ export class AttendanceService {
       select: { role: true },
     });
     return !!member && (ORG_MANAGER_ROLES as readonly string[]).includes(member.role);
-  }
-
-  /**
-   * First-in / last-out / billable-hours engine for one day. Recomputes from the
-   * full set of events in the local day and upserts the materialized record;
-   * if no events remain, the stale record is removed.
-   */
-  private async recomputeAttendanceDay(
-    tx: Prisma.TransactionClient,
-    employeeId: string,
-    dayKey: Date,
-  ): Promise<void> {
-    const { start, end } = getAttendanceDayRange(dayKey);
-    const window = { employeeId, timestamp: { gte: start, lt: end } };
-
-    const [firstInEvent, latestEvent] = await Promise.all([
-      // `firstIn` is anchored to the day's first genuine clock-in / presence
-      // event, so OUT types are excluded here. An OUT with no prior IN (a stray
-      // biometric OUT, or a forgotten clock-in) must never seed `firstIn`. That
-      // would otherwise make the OUT both first-in and last-out and materialize a
-      // bogus 0-hour record.
-      tx.attendanceEvent.findFirst({
-        where: { ...window, eventType: { notIn: [...OUT_EVENT_TYPES] } },
-        orderBy: { timestamp: 'asc' },
-        select: { timestamp: true },
-      }),
-      tx.attendanceEvent.findFirst({
-        where: window,
-        orderBy: { timestamp: 'desc' },
-        select: { timestamp: true, eventType: true },
-      }),
-    ]);
-
-    // No genuine clock-in means there is no session to materialize: a day of only
-    // orphan OUT events is treated the same as a day with no events at all. The
-    // raw OUT events still remain queryable in the timeline for audit.
-    if (!firstInEvent) {
-      await tx.attendance.deleteMany({ where: { employeeId, date: start } });
-      return;
-    }
-
-    const firstIn = firstInEvent.timestamp;
-
-    // The day is closed only once its latest event is an explicit clock-out
-    // (`OUT_EVENT_TYPES`). Until then the session is still open. A lone clock-in,
-    // or any run of in/presence events with no closing punch, therefore keeps
-    // lastOut/billableHours null instead of back-filling a last-out equal to the
-    // first-in. A bare biometric tap never closes the day (see `isOpenSession`),
-    // so it stays open until the real OUT or the auto-clock-out at the cutoff.
-    // With `firstIn` gated to a real IN, a latest OUT is always at/after it, so
-    // `billableHours` can never go negative.
-    const lastOut =
-      latestEvent && OUT_EVENT_TYPES.has(latestEvent.eventType) ? latestEvent.timestamp : null;
-    const billableHours = lastOut ? computeBillableHours(firstIn, lastOut) : null;
-
-    await tx.attendance.upsert({
-      where: { employeeId_date: { employeeId, date: start } },
-      create: { employeeId, date: start, firstIn, lastOut, billableHours },
-      update: { firstIn, lastOut, billableHours },
-    });
   }
 
   private resolveEventTimestamp(raw: string | undefined): Date {

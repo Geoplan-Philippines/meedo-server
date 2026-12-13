@@ -6,6 +6,7 @@ import { AttendanceService } from './attendance.service';
 import { AttendanceUpdatesGuard } from './attendance-updates.guard';
 import { AttendanceUpdatesService } from './attendance-updates.service';
 import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { AttendanceDaysService } from './days/attendance-days.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { ScheduleResolverService } from '../settings/attendance/assignments/resolver/schedule-resolver.service';
 
@@ -26,6 +27,7 @@ describe('attendance SSE handshake', () => {
         { provide: ScheduleResolverService, useValue: {} },
         { provide: AttendanceUpdatesService, useValue: { stream } },
         { provide: BiometricSyncService, useValue: {} },
+        { provide: AttendanceDaysService, useValue: {} },
       ],
     }).compile();
     app = module.createNestApplication();

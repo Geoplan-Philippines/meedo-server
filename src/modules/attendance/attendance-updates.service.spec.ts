@@ -2,6 +2,7 @@ import { AttendanceUpdatesService } from './attendance-updates.service';
 import { AttendanceService } from './attendance.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { ScheduleResolverService } from '../settings/attendance/assignments/resolver/schedule-resolver.service';
+import { AttendanceDaysService } from './days/attendance-days.service';
 
 describe('attendance update visibility', () => {
   const member = { findMany: jest.fn(), findFirst: jest.fn() };
@@ -10,7 +11,7 @@ describe('attendance update visibility', () => {
   beforeEach(() => { jest.useFakeTimers(); jest.resetAllMocks(); updates = new AttendanceUpdatesService(prisma); });
   afterEach(() => { updates.onModuleDestroy(); jest.useRealTimers(); });
 
-  it.each(['biometric', 'manual', 'auto-clock-out'] as const)('filters mixed batches, organizations, reasons and dates for %s', async (reason) => {
+  it.each(['biometric', 'manual', 'correction'] as const)('filters mixed batches, organizations, reasons and dates for %s', async (reason) => {
     member.findMany.mockResolvedValue([
       { userId: 'a', organizationId: 'org' }, { userId: 'b', organizationId: 'org' },
       { userId: 'x', organizationId: 'other' }, { userId: 'a', organizationId: 'second' },
@@ -49,12 +50,12 @@ describe('attendance update visibility', () => {
 
   it.each([[undefined, 'org'], ['a', undefined], ['a', 'org']])('rejects missing user, organization or membership (%s, %s)', async (user, org) => {
     member.findFirst.mockResolvedValue(null);
-    const service = new AttendanceService(prisma, {} as ScheduleResolverService, updates);
+    const service = new AttendanceService(prisma, {} as ScheduleResolverService, updates, {} as AttendanceDaysService);
     await expect(service.resolveUpdateScope(user, org)).rejects.toMatchObject({ status: 403 });
   });
   it.each(['owner', 'admin', 'member', 'manager'])('reuses the exact attendance manager rule for %s', async (role) => {
     member.findFirst.mockResolvedValue({ role });
-    const service = new AttendanceService(prisma, {} as ScheduleResolverService, updates);
+    const service = new AttendanceService(prisma, {} as ScheduleResolverService, updates, {} as AttendanceDaysService);
     await expect(service.resolveUpdateScope('a', 'org')).resolves.toEqual({ userId: 'a', organizationId: 'org', isManager: ['owner', 'admin'].includes(role) });
   });
 });

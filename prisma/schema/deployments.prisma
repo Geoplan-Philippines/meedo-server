@@ -1,0 +1,54 @@
+/// A contract to supply people to a client for a period, e.g. "Meralco manpower 2026".
+/// Dates are calendar days; `endDate` is inclusive.
+model Deployment {
+  id                            String                    @id @default(uuid())
+  name                          String
+  startDate                     DateTime                  @map("start_date") @db.Date
+  endDate                       DateTime                  @map("end_date") @db.Date
+  headcount                     Int?
+  notes                         String?                   @db.Text
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+  archivedAt                    DateTime?                 @map("archived_at")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  clientId                      String                    @map("client_id")
+  client                        Client                    @relation(fields: [clientId], references: [id], onDelete: Restrict)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  members                       DeploymentMember[]
+  attendances                   Attendance[]
+  attendanceEvents              AttendanceEvent[]
+  attendanceCorrections         AttendanceCorrection[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId, clientId])
+  @@map("deployments")
+}
+
+/// A person on a deployment for their own window inside the deployment's dates.
+/// One person's windows in the same deployment never overlap (enforced in the service).
+model DeploymentMember {
+  id                            String                    @id @default(uuid())
+  startDate                     DateTime                  @map("start_date") @db.Date
+  endDate                       DateTime                  @map("end_date") @db.Date
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  deploymentId                  String                    @map("deployment_id")
+  deployment                    Deployment                @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([deploymentId])
+  @@index([organizationId, userId, startDate, endDate])
+  @@map("deployment_members")
+}

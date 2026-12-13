@@ -2,9 +2,9 @@ import { SetMetadata } from '@nestjs/common';
 import { AttendanceEventType, AttendanceSource } from '@prisma/client';
 import { AttendanceService } from './attendance.service';
 import { AttendanceUpdatesService } from './attendance-updates.service';
-import { AttendanceScheduler } from './attendance.scheduler';
 import { AttendanceController } from './attendance.controller';
 import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { AttendanceDaysService } from './days/attendance-days.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { ScheduleResolverService } from '../settings/attendance/assignments/resolver/schedule-resolver.service';
 
@@ -16,11 +16,12 @@ jest.mock('@thallesp/nestjs-better-auth', () => ({
 // Exercise the actual write paths, including transaction completion, before delivery.
 describe('attendance writer delivery', () => {
   const timestamp = new Date('2026-11-01T01:00:00Z');
+  const dayKey = new Date('2026-10-31T16:00:00Z');
   const member = { findMany: jest.fn() };
-  const event = { employeeId: 'a', timestamp, eventType: AttendanceEventType.FIELD_IN, source: AttendanceSource.FIELD, externalId: 'tap-a' };
+  const event = { id: 'event-a', employeeId: 'a', timestamp, eventType: AttendanceEventType.FIELD_IN, source: AttendanceSource.FIELD, externalId: 'tap-a' };
   const tx = {
     attendanceEvent: { create: jest.fn(), createManyAndReturn: jest.fn(), findFirst: jest.fn() },
-    attendance: { upsert: jest.fn(), deleteMany: jest.fn() },
+    attendance: { findUnique: jest.fn(), update: jest.fn() },
   };
   const prisma = {
     member,
@@ -28,6 +29,7 @@ describe('attendance writer delivery', () => {
     attendanceEvent: { findMany: jest.fn() },
     $transaction: jest.fn(),
   };
+  const days = { repairEmployeeDays: jest.fn() };
   let updates: AttendanceUpdatesService;
   let service: AttendanceService;
   let a: jest.Mock; let b: jest.Mock; let owner: jest.Mock; let other: jest.Mock;
@@ -40,9 +42,17 @@ describe('attendance writer delivery', () => {
     prisma.$transaction.mockImplementation((fn: (client: typeof tx) => unknown) => fn(tx));
     tx.attendanceEvent.create.mockResolvedValue(event);
     tx.attendanceEvent.createManyAndReturn.mockResolvedValue([event]);
-    tx.attendanceEvent.findFirst.mockResolvedValue(event);
+    days.repairEmployeeDays.mockResolvedValue({
+      assignments: new Map([['event-a', { dayKey, isOrphanOut: false }]]),
+      affectedDates: ['2026-11-01'],
+    });
     updates = new AttendanceUpdatesService(prisma as unknown as PrismaService);
-    service = new AttendanceService(prisma as unknown as PrismaService, {} as ScheduleResolverService, updates);
+    service = new AttendanceService(
+      prisma as unknown as PrismaService,
+      {} as ScheduleResolverService,
+      updates,
+      days as unknown as AttendanceDaysService,
+    );
     a = jest.fn(); b = jest.fn(); owner = jest.fn(); other = jest.fn();
     subscriptions = [
       updates.stream({ userId: 'a', organizationId: 'org', isManager: false }).subscribe(a),
@@ -59,7 +69,7 @@ describe('attendance writer delivery', () => {
     expect(b).not.toHaveBeenCalled(); expect(other).not.toHaveBeenCalled();
   }
   it('delivers a manual punch after commit', async () => {
-    await service.recordAttendanceEvent('a', { eventType: AttendanceEventType.FIELD_IN, timestamp: timestamp.toISOString() });
+    await service.recordAttendanceEvent('org', 'a', { eventType: AttendanceEventType.FIELD_IN, timestamp: timestamp.toISOString() });
     expectDelivery('manual');
   });
   it.each(['single', 'batch'])('delivers %s device ingestion without a session', async (kind) => {
@@ -73,16 +83,19 @@ describe('attendance writer delivery', () => {
     await service.ingestBiometricAccess([{ externalId: 'tap-a', biometricsId: 'device-a', timestamp }]);
     expectDelivery('biometric');
   });
-  it('delivers scheduler changes only to the affected membership scopes', async () => {
-    prisma.attendanceEvent.findMany.mockResolvedValue([event]);
-    // Avoid wall clock dependence while exercising the scheduler's real service call.
-    jest.setSystemTime(new Date('2026-11-01T11:00:00Z'));
-    await new AttendanceScheduler(service).autoClockOut();
-    expectDelivery('auto-clock-out');
+  it('re-pairs each employee once from their earliest new tap', async () => {
+    const later = { ...event, externalId: 'tap-b', timestamp: new Date('2026-11-01T09:00:00Z') };
+    tx.attendanceEvent.createManyAndReturn.mockResolvedValue([later, event]);
+    await service.ingestBiometricAccess([
+      { externalId: 'tap-a', biometricsId: 'device-a', timestamp },
+      { externalId: 'tap-b', biometricsId: 'device-a', timestamp: later.timestamp },
+    ]);
+    expect(days.repairEmployeeDays).toHaveBeenCalledTimes(1);
+    expect(days.repairEmployeeDays).toHaveBeenCalledWith(tx, 'a', timestamp);
   });
   it('does not notify when the transaction fails', async () => {
     prisma.$transaction.mockRejectedValue(new Error('rollback'));
-    await expect(service.recordAttendanceEvent('a', { eventType: AttendanceEventType.FIELD_IN, timestamp: timestamp.toISOString() })).rejects.toThrow('rollback');
+    await expect(service.recordAttendanceEvent('org', 'a', { eventType: AttendanceEventType.FIELD_IN, timestamp: timestamp.toISOString() })).rejects.toThrow('rollback');
     jest.advanceTimersByTime(750);
     for (const callback of [a,b,owner,other]) expect(callback).not.toHaveBeenCalled();
   });

@@ -17,6 +17,23 @@ const row = {
   user: { id: 'user-1', name: 'Ada', email: 'ada@example.com', image: null, teamMembers: [] },
 };
 
+const record = {
+  ...row,
+  user: {
+    ...row.user,
+    deploymentMemberships: [
+      {
+        endDate: new Date('2026-06-30T00:00:00.000Z'),
+        deployment: {
+          id: 'deployment-1',
+          name: 'Meralco manpower 2026',
+          client: { id: 'client-1', displayName: null, customerName: 'Manila Electric Company' },
+        },
+      },
+    ],
+  },
+};
+
 describe('MembersService.listMembers', () => {
   let service: MembersService;
 
@@ -27,14 +44,26 @@ describe('MembersService.listMembers', () => {
     service = module.get(MembersService);
     jest.resetAllMocks();
     prisma.member.findUnique.mockResolvedValue({ id: 'caller' });
-    prisma.member.findMany.mockResolvedValue([row]);
+    prisma.member.findMany.mockResolvedValue([record]);
     prisma.member.count.mockResolvedValue(31);
   });
 
   it('returns one page with the total, sorted by name with empty names last', async () => {
     const result = await service.listMembers({ page: 2, limit: 10 }, 'org-1', 'user-9');
 
-    expect(result).toEqual({ data: [row], meta: { total: 31, page: 2, limit: 10, lastPage: 4 } });
+    expect(result).toEqual({
+      data: [{
+        ...row,
+        deployments: [{
+          deploymentId: 'deployment-1',
+          deploymentName: 'Meralco manpower 2026',
+          clientId: 'client-1',
+          clientName: 'Manila Electric Company',
+          endDate: '2026-06-30',
+        }],
+      }],
+      meta: { total: 31, page: 2, limit: 10, lastPage: 4 },
+    });
     expect(prisma.member.findMany).toHaveBeenCalledWith({
       where: { organizationId: 'org-1' },
       select: memberListSelect('org-1'),
@@ -61,6 +90,21 @@ describe('MembersService.listMembers', () => {
     };
     expect(prisma.member.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, orderBy: [{ user: { email: 'desc' } }, { id: 'asc' }] }));
     expect(prisma.member.count).toHaveBeenCalledWith({ where });
+  });
+
+  it.each([
+    ['internal', { none: expect.objectContaining({ organizationId: 'org-1', deployment: { isArchived: false } }) }],
+    ['deployed', { some: expect.objectContaining({ organizationId: 'org-1', deployment: { isArchived: false } }) }],
+    [
+      '44444444-4444-4444-8444-444444444444',
+      { some: expect.objectContaining({ deployment: { isArchived: false, clientId: '44444444-4444-4444-8444-444444444444' } }) },
+    ],
+  ])('narrows to the %s deployment filter for today', async (deployment, membershipFilter) => {
+    await service.listMembers({ page: 1, limit: 10, deployment }, 'org-1', 'user-9');
+
+    expect(prisma.member.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { organizationId: 'org-1', AND: [{ user: { deploymentMemberships: membershipFilter } }] },
+    }));
   });
 
   it('refuses callers who are not members of the organization', async () => {

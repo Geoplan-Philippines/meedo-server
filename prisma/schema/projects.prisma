@@ -57,6 +57,7 @@ model Client {
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   projects                      Project[]
+  deployments                   Deployment[]
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")

@@ -1,11 +1,7 @@
-import {
-  ATTENDANCE_TIMEZONE_OFFSET_MINUTES,
-  AUTO_CLOCK_OUT_HOUR,
-} from '../constants/attendance.constants';
+import { ATTENDANCE_TIMEZONE_OFFSET_MINUTES } from '../constants/attendance.constants';
 
 const OFFSET_MS = ATTENDANCE_TIMEZONE_OFFSET_MINUTES * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const HOUR_MS = 60 * 60 * 1000;
 
 const pad = (value: number): string => `${value}`.padStart(2, '0');
 
@@ -68,12 +64,23 @@ export function toCompanyOffsetIso(instant: Date): string {
   );
 }
 
+/** `YYYY-MM-DD` (company-local) for an attendance day key or any instant. */
+export function toAttendanceDateString(instant: Date): string {
+  return toCompanyOffsetIso(instant).slice(0, 10);
+}
+
 /**
- * UTC instant of the auto-clock-out cutoff (local `AUTO_CLOCK_OUT_HOUR`) for the
- * calendar day that contains `instant`.
+ * UTC midnight of the company-local calendar day containing `instant`. This is
+ * the convention of calendar-date columns (`@db.Date`, timesheet work dates),
+ * as opposed to `Attendance.date`, which stores the instant of local midnight.
  */
-export function getAutoClockOutInstant(instant: Date): Date {
-  return new Date(getAttendanceDayKey(instant).getTime() + AUTO_CLOCK_OUT_HOUR * HOUR_MS);
+export function toCalendarDate(instant: Date): Date {
+  return new Date(`${toAttendanceDateString(instant)}T00:00:00.000Z`);
+}
+
+/** Attendance day key (instant of local midnight) for a calendar-date column value. */
+export function attendanceDayKeyFromCalendarDate(calendarDate: Date): Date {
+  return parseAttendanceDate(calendarDate.toISOString().slice(0, 10));
 }
 
 /** Whole-hour-aware billable hours between two instants, rounded to 2 decimals. */

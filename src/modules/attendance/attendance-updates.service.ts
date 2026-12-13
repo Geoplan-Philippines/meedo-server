@@ -3,7 +3,7 @@ import { Observable, Subject, filter, interval, map, merge } from 'rxjs';
 import { PrismaService } from '../../core/database/prisma.service';
 import { AttendanceUpdateTarget } from './biometrics/biometrics.constants';
 
-export type AttendanceUpdateReason = 'biometric' | 'manual' | 'auto-clock-out';
+export type AttendanceUpdateReason = 'biometric' | 'manual' | 'correction';
 export interface AttendanceUpdateScope {
   userId: string;
   organizationId: string;

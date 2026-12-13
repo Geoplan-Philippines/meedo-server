@@ -41,6 +41,9 @@ model Organization {
   publicSubmitCounters          PublicSubmitCounter[]
   projectMembers                ProjectMember[]
   notifications                 Notification[]
+  deployments                   Deployment[]
+  deploymentMembers             DeploymentMember[]
+  attendanceCorrections         AttendanceCorrection[]
 
   @@map("organizations")
 }
@@ -48,6 +51,8 @@ model Organization {
 model Team {
   id                            String                    @id @default(uuid())
   name                          String
+  // Maintained by better-auth (>=1.7) for maximumMembersPerTeam; our direct Prisma writes don't update it.
+  memberCount                   Int                       @default(0) @map("member_count")
 
   organizationId                String                    @map("organization_id")
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -73,6 +78,9 @@ model TeamMember {
 
   userId                        String                    @map("user_id")
   user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Set by better-auth (>=1.7) on members it adds; null for rows written directly.
+  membershipKey                 String?                   @unique @map("membership_key")
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
@@ -107,6 +115,9 @@ model Member {
   maintenanceAuditLogs          MaintenanceAuditLog[]
   auditLogs                     AuditLog[]
   newsletterCampaigns           NewsletterCampaign[]
+  voidedAttendanceEvents        AttendanceEvent[]         @relation("AttendanceEventVoidedBy")
+  requestedAttendanceCorrections AttendanceCorrection[]   @relation("AttendanceCorrectionRequestedBy")
+  decidedAttendanceCorrections  AttendanceCorrection[]    @relation("AttendanceCorrectionDecidedBy")
 
   @@unique([organizationId, userId])
   @@index([organizationId])
