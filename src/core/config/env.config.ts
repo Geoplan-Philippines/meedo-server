@@ -50,7 +50,12 @@ const schema = z.object({
 
   // Shared secret the on-premise biometric agent sends as `x-biometric-key` to
   // POST /attendance/event and /attendance/events/biometric/batch.
-  BIOMETRIC_INGEST_KEY: z.string().min(32, 'BIOMETRIC_INGEST_KEY must be at least 32 characters.'),
+  // Optional so the app boots when biometric ingest is unused; when unset,
+  // ingest routes reject all requests (401).
+  BIOMETRIC_INGEST_KEY: z.preprocess(
+    (v) => (v === undefined || v === '' ? undefined : v),
+    z.string().min(32, 'BIOMETRIC_INGEST_KEY must be at least 32 characters.').optional(),
+  ),
 
   // Google OAuth2 for social sign-in. Optional; Google button is hidden when absent.
   GOOGLE_CLIENT_ID: z.string().optional(),

@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 /** Header the on-premise biometric agent sends with every ingest request. */
@@ -13,8 +13,8 @@ const sha256 = (value: string): Buffer => createHash('sha256').update(value).dig
  * Compares in constant time. Hashing both sides first gives equal-length
  * buffers, so neither the content nor the length of the key leaks through timing.
  */
-export function isBiometricKeyValid(provided: unknown, expected: string): boolean {
-  if (typeof provided !== 'string' || provided.length === 0 || expected.length === 0) {
+export function isBiometricKeyValid(provided: unknown, expected: string | undefined): boolean {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || provided.length === 0 || expected.length === 0) {
     return false;
   }
   return timingSafeEqual(sha256(provided), sha256(expected));
@@ -23,7 +23,7 @@ export function isBiometricKeyValid(provided: unknown, expected: string): boolea
 /** Lets a request through only when `x-biometric-key` matches BIOMETRIC_INGEST_KEY; otherwise 401. */
 @Injectable()
 export class BiometricKeyGuard implements CanActivate {
-  constructor(@Inject(BIOMETRIC_INGEST_KEY) private readonly expectedKey: string) {}
+  constructor(@Optional() @Inject(BIOMETRIC_INGEST_KEY) private readonly expectedKey?: string) {}
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<{ headers: Record<string, unknown> }>();

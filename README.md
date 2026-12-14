@@ -68,9 +68,10 @@ BETTER_AUTH_SECRET=your-secret-key
 # Security & CORS Settings
 CORS_ALLOWED_ORIGINS=http://localhost:4200
 
-# Biometric devices send this in the x-biometric-key header (at least 32 characters).
-# The API will not start without it. Generate one with: openssl rand -hex 32
-BIOMETRIC_INGEST_KEY=replace_with_a_random_value_of_at_least_32_characters
+# Optional: biometric devices send this in the x-biometric-key header (at least 32 characters).
+# When unset, the API still starts and biometric ingest routes reject all requests (401).
+# Generate one with: openssl rand -hex 32
+# BIOMETRIC_INGEST_KEY=replace_with_a_random_value_of_at_least_32_characters
 
 # Face Recognition Service
 FACE_API_BASE_URL=http://localhost:8001/api/v1
@@ -208,4 +209,4 @@ bun run test:integration   # Bun: real better-auth organization creation and hoo
 * Check the port in `DATABASE_URL` (`5432`, or `54321` when Postgres runs in Docker).
 * Register `pgvector` in the database, or face recognition will not run.
 * Do not commit real credentials. Use a strong random `BETTER_AUTH_SECRET` in staging and production.
-* Set `BIOMETRIC_INGEST_KEY` in every environment, or the API exits at startup. Give biometric devices the same value.
+* Set `BIOMETRIC_INGEST_KEY` (>= 32 characters) in environments that use on-premise biometric ingest; when unset, ingest routes reject all requests with 401.

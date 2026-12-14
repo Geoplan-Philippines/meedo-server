@@ -104,5 +104,46 @@ describe('isBiometricKeyValid', () => {
 
   it('never matches when no key is configured', () => {
     expect(isBiometricKeyValid('', '')).toBe(false);
+    expect(isBiometricKeyValid(INGEST_KEY, undefined)).toBe(false);
+    expect(isBiometricKeyValid(undefined, undefined)).toBe(false);
+  });
+});
+
+describe('Biometric ingest fails closed when BIOMETRIC_INGEST_KEY is unset', () => {
+  let app: INestApplication;
+  const ingest = jest.fn();
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [AttendanceController],
+      providers: [
+        BiometricKeyGuard,
+        { provide: BIOMETRIC_INGEST_KEY, useValue: undefined },
+        { provide: AttendanceService, useValue: { ingestBiometricAccessDetailed: ingest } },
+        { provide: BiometricSyncService, useValue: {} },
+        { provide: AttendanceUpdatesService, useValue: {} },
+      ],
+    })
+      .overrideGuard(AttendanceUpdatesGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+
+    app = module.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('rejects ingest with 401 when no key is configured', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/attendance/event')
+      .set('x-biometric-key', INGEST_KEY)
+      .send(event);
+
+    expect(response.status).toBe(401);
+    expect(ingest).not.toHaveBeenCalled();
   });
 });
