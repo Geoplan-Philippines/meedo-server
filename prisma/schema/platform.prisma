@@ -1,0 +1,27 @@
+/// Actions platform admins take through the internal API (/api/v1/internal).
+/// Separate from the per-organization `audit_logs`. `metadata` never holds passwords.
+model PlatformAuditLog {
+  id                            String                    @id @default(uuid())
+
+  actorUserId                   String?                   @map("actor_user_id")
+  actor                         User?                     @relation("PlatformAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  action                        String
+
+  targetOrganizationId          String?                   @map("target_organization_id")
+  targetOrganization            Organization?             @relation(fields: [targetOrganizationId], references: [id], onDelete: SetNull)
+
+  targetUserId                  String?                   @map("target_user_id")
+  targetUser                    User?                     @relation("PlatformAuditTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+
+  metadata                      Json?
+  ipAddress                     String?                   @map("ip_address")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+
+  @@index([createdAt(sort: Desc)])
+  @@index([actorUserId])
+  @@index([targetOrganizationId, createdAt(sort: Desc)])
+  @@index([targetUserId])
+  @@map("platform_audit_logs")
+}

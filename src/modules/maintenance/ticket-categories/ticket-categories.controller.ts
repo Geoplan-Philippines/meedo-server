@@ -1,43 +1,85 @@
-import { Body, Controller, Get, Post, Patch, Delete, Param } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  ParseUUIDPipe,
+  Query,
+} from "@nestjs/common";
 
-import { TicketCategory } from '@prisma/client';
-import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+import { TicketCategory } from "@prisma/client";
+import { PaginatedResponse } from "../../../common/responses/paginated-api.response";
+import { GetTicketCategoriesQueryDTO } from "./dto/get-ticket-categories-query.dto";
+import { AllowAnonymous, OrgRoles } from "@thallesp/nestjs-better-auth";
+import { CurrentUser } from "../../../common/decorators/current-user.decorator";
 
-import { TicketCategoriesService } from './ticket-categories.service';
-import { CreateTicketCategoryDTO } from './dto/create-ticket-category.dto';
+import { TicketCategoriesService } from "./services/ticket-categories.service";
+import { CreateTicketCategoryDTO } from "./dto/create-ticket-category.dto";
+import { UpdateTicketCategoryDTO } from "./dto/update-ticket-category.dto";
+import { CurrentOrganizationId } from "../../../common/decorators/current-organization-id.decorator";
 
-@Controller('maintenance/ticket-categories')
+@Controller("maintenance/ticket-categories")
 export class TicketCategoriesController {
-  constructor(private readonly ticketCategoriesService: TicketCategoriesService) {}
+  constructor(
+    private readonly ticketCategoriesService: TicketCategoriesService,
+  ) {}
 
   @AllowAnonymous()
   @Post()
+  @OrgRoles(["owner", "admin"])
   async createTicketCategory(
-    @Body() createTicketCategoryDTO: CreateTicketCategoryDTO
+    @Body() body: CreateTicketCategoryDTO,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser("id") userId: string,
   ): Promise<TicketCategory> {
-    return this.ticketCategoriesService.createTicketCategory(createTicketCategoryDTO);
+    return this.ticketCategoriesService.createTicketCategory(
+      body,
+      organizationId,
+      userId,
+    );
   }
 
   @AllowAnonymous()
   @Get()
-  async getAllTicketCategories(): Promise<TicketCategory[]> {
-    return this.ticketCategoriesService.getAllTicketCategories();
+  async getAllTicketCategories(
+    @Query() query: GetTicketCategoriesQueryDTO,
+    @CurrentOrganizationId() organizationId: string,
+  ): Promise<PaginatedResponse<TicketCategory>> {
+    return this.ticketCategoriesService.getAllTicketCategories(query, organizationId);
   }
 
   @AllowAnonymous()
-  @Patch(':id')
+  @Patch(":id")
+  @OrgRoles(["owner", "admin"])
   async updateTicketCategory(
-    @Param('id') id: string,
-    @Body() body: Partial<CreateTicketCategoryDTO>
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: UpdateTicketCategoryDTO,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser("id") userId: string,
   ): Promise<TicketCategory> {
-    return this.ticketCategoriesService.updateTicketCategory(id, body);
+    return this.ticketCategoriesService.updateTicketCategory(
+      id,
+      body,
+      organizationId,
+      userId,
+    );
   }
 
   @AllowAnonymous()
-  @Delete(':id')
+  @Delete(":id")
+  @OrgRoles(["owner", "admin"])
   async deleteTicketCategory(
-    @Param('id') id: string
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser("id") userId: string,
   ): Promise<TicketCategory> {
-    return this.ticketCategoriesService.deleteTicketCategory(id);
+    return this.ticketCategoriesService.deleteTicketCategory(
+      id,
+      organizationId,
+      userId,
+    );
   }
 }

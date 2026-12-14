@@ -1,0 +1,402 @@
+model FaceProfile {
+  id                            String                    @id @default(uuid())
+  status                        FaceProfileStatus         @default(PENDING)
+  enrolledAt                    DateTime?                 @default(now()) @map("enrolled_at")
+  disabledAt                    DateTime?                 @map("disabled_at")
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+  organizationId                String                    @map("organization_id")
+  userId                        String                    @map("user_id")
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  faceEmbeddings                FaceEmbedding[]
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([status])
+  @@map("face_profiles")
+}
+
+model FaceEmbedding {
+  id                            String                    @id @default(uuid())
+  provider                      FaceEmbeddingProvider     @default(DEEPFACE)
+  model                         FaceEmbeddingModel
+  embedding                     Unsupported("vector")
+  imageUrl                      String?                   @map("image_url")
+  qualityScore                  Float?                    @map("quality_score")
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+
+  faceProfileId                 String                    @map("face_profile_id")
+  faceProfile                   FaceProfile               @relation(fields: [faceProfileId], references: [id], onDelete: Cascade)
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([faceProfileId])
+  @@index([provider, model])
+  @@index([isArchived])
+  @@map("face_embeddings")
+}
+
+model AttendanceEvent {
+  id                            String                    @id @default(uuid())
+
+  employeeId                    String                    @map("employee_id")
+  employee                      User                      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  source                        AttendanceSource
+  eventType                     AttendanceEventType       @map("event_type")
+  origin                        AttendanceOrigin
+
+  externalId                    String?                   @unique @map("external_id")
+
+  timestamp                     DateTime                  @default(now())
+
+  latitude                      Float?                    @map("latitude")
+  longitude                     Float?                    @map("longitude")
+
+  /// The attendance day this punch belongs to (UTC instant of Manila midnight, like
+  /// `Attendance.date`). Assigned by the pairing engine, so an overnight clock-out
+  /// lands on the day it closes rather than the calendar day it happened on.
+  attendanceDate                DateTime                  @map("attendance_date")
+
+  /// "Working for" chosen on an app clock-in; null for Internal and for every other punch.
+  deploymentId                  String?                   @map("deployment_id")
+  deployment                    Deployment?               @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
+  /// Punches are never edited or deleted; a wrong one is voided and ignored by every read.
+  voidedAt                      DateTime?                 @map("voided_at")
+  voidedByMemberId              String?                   @map("voided_by_member_id")
+  voidedBy                      Member?                   @relation("AttendanceEventVoidedBy", fields: [voidedByMemberId], references: [id], onDelete: SetNull)
+  voidReason                    String?                   @map("void_reason")
+
+  /// Set when the punch was created by an approved correction.
+  correctionId                  String?                   @map("correction_id")
+  correction                    AttendanceCorrection?     @relation("AttendanceCorrectionResultEvents", fields: [correctionId], references: [id], onDelete: SetNull)
+
+  voidingCorrections            AttendanceCorrection[]    @relation("AttendanceCorrectionTargetEvent")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([employeeId])
+  @@index([timestamp])
+  @@index([employeeId, timestamp])
+  @@index([employeeId, attendanceDate])
+  @@map("attendance_events")
+}
+
+model Attendance {
+  id                            String                    @id @default(uuid())
+
+  employeeId                    String                    @map("employee_id")
+  employee                      User                      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  date                          DateTime                  @map("date")
+
+  firstIn                       DateTime?                 @map("first_in")
+  lastOut                       DateTime?                 @map("last_out")
+
+  billableHours                 Float?                    @map("billable_hours")
+
+  /// Start of the still-open session, or null once the day is closed. A session
+  /// open longer than `MAX_SESSION_HOURS` reads as "Missing time-out".
+  sessionOpenedAt               DateTime?                 @map("session_opened_at")
+
+  /// "Working for": null = Internal, otherwise the deployment the day is charged to.
+  deploymentId                  String?                   @map("deployment_id")
+  deployment                    Deployment?               @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([employeeId, date])
+  @@index([employeeId])
+  @@index([deploymentId, date])
+  @@map("attendances")
+}
+
+/// A punch fix: an employee request an admin approves, or a direct admin correction
+/// (stored already approved), so every non-live punch keeps one evidence trail.
+model AttendanceCorrection {
+  id                            String                    @id @default(uuid())
+  kind                          AttendanceCorrectionKind
+  status                        AttendanceCorrectionStatus @default(PENDING)
+
+  // ADD_PUNCH
+  eventType                     AttendanceEventType?      @map("event_type")
+  timestamp                     DateTime?
+
+  // VOID_PUNCH
+  targetEventId                 String?                   @map("target_event_id")
+  targetEvent                   AttendanceEvent?          @relation("AttendanceCorrectionTargetEvent", fields: [targetEventId], references: [id], onDelete: SetNull)
+
+  // CHANGE_ACCOUNT, and the account for an added clock-in
+  attendanceDate                DateTime?                 @map("attendance_date")
+  /// True when the correction sets "Working for" (deploymentId null then means Internal).
+  setsWorkingFor                Boolean                   @default(false) @map("sets_working_for")
+  deploymentId                  String?                   @map("deployment_id")
+  deployment                    Deployment?               @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
+  reason                        String                    @db.Text
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  employeeId                    String                    @map("employee_id")
+  employee                      User                      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  requestedByMemberId           String?                   @map("requested_by_member_id")
+  requestedBy                   Member?                   @relation("AttendanceCorrectionRequestedBy", fields: [requestedByMemberId], references: [id], onDelete: SetNull)
+
+  decidedByMemberId             String?                   @map("decided_by_member_id")
+  decidedBy                     Member?                   @relation("AttendanceCorrectionDecidedBy", fields: [decidedByMemberId], references: [id], onDelete: SetNull)
+  decidedAt                     DateTime?                 @map("decided_at")
+  decisionNote                  String?                   @map("decision_note")
+
+  resultEvents                  AttendanceEvent[]         @relation("AttendanceCorrectionResultEvents")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId, status, createdAt])
+  @@index([employeeId])
+  @@map("attendance_corrections")
+}
+
+model AttendancePolicy {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @unique @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  timezone                      String                    @default("Asia/Manila")
+  standardHoursPerDay           Float                     @default(8) @map("standard_hours_per_day")
+  standardHoursPerWeek          Float                     @default(40) @map("standard_hours_per_week")
+  maxHoursPerDay                Float                     @default(24) @map("max_hours_per_day")
+  graceMinutes                  Int                       @default(15) @map("grace_minutes")
+  lunchMinutes                  Int                       @default(60) @map("lunch_minutes")
+  lunchIsPaid                   Boolean                   @default(false) @map("lunch_is_paid")
+  overtimeAfterHoursPerDay      Float                     @default(8) @map("overtime_after_hours_per_day")
+  minimumOvertimeMinutes        Int                       @default(30) @map("minimum_overtime_minutes")
+  overtimeMultiplier            Float                     @default(1.25) @map("overtime_multiplier")
+  restDayMultiplier             Float                     @default(1.30) @map("rest_day_multiplier")
+  nightDifferentialMultiplier   Float                     @default(0.10) @map("night_differential_multiplier")
+  nightDifferentialStart        String                    @default("22:00") @map("night_differential_start")
+  nightDifferentialEnd          String                    @default("06:00") @map("night_differential_end")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@map("attendance_policies")
+}
+
+model Shift {
+  id                            String                    @id @default(uuid())
+  name                          String
+  startTime                     String                    @map("start_time")
+  endTime                       String                    @map("end_time")
+  breakMinutes                  Int                       @default(60) @map("break_minutes")
+  graceMinutes                  Int?                      @map("grace_minutes")
+  crossesMidnight               Boolean                   @default(false) @map("crosses_midnight")
+  isFlexible                    Boolean                   @default(false) @map("is_flexible")
+  color                         String?                   @default("#6B7280")
+  isActive                      Boolean                   @default(true) @map("is_active")
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  scheduleDays                  WeeklyScheduleDay[]
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("shifts")
+}
+
+model WeeklySchedule {
+  id                            String                    @id @default(uuid())
+  name                          String
+  isDefault                     Boolean                   @default(false) @map("is_default")
+  isActive                      Boolean                   @default(true) @map("is_active")
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  days                          WeeklyScheduleDay[]
+  teamAssignments               TeamScheduleAssignment[]
+  employeeAssignments           EmployeeScheduleAssignment[]
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("weekly_schedules")
+}
+
+model WeeklyScheduleDay {
+  id                            String                    @id @default(uuid())
+
+  weeklyScheduleId              String                    @map("weekly_schedule_id")
+  weeklySchedule                WeeklySchedule            @relation(fields: [weeklyScheduleId], references: [id], onDelete: Cascade)
+
+  dayOfWeek                     DayOfWeek                 @map("day_of_week")
+  isWorkingDay                  Boolean                   @default(true) @map("is_working_day")
+  expectedSource                AttendanceSource?         @map("expected_source")
+
+  // When false, lateness is not recorded for this day (e.g. a flexible WFH day).
+  trackLateness                 Boolean                   @default(true) @map("track_lateness")
+
+  shiftId                       String?                   @map("shift_id")
+  shift                         Shift?                    @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([weeklyScheduleId, dayOfWeek])
+  @@index([weeklyScheduleId])
+  @@map("weekly_schedule_days")
+}
+
+model Holiday {
+  id                            String                    @id @default(uuid())
+  name                          String
+  date                          DateTime                  @map("date")
+  type                          HolidayType               @default(REGULAR)
+  isRecurring                   Boolean                   @default(false) @map("is_recurring")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, date, name])
+  @@index([organizationId])
+  @@index([organizationId, date])
+  @@map("holidays")
+}
+
+model TeamScheduleAssignment {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  teamId                        String                    @unique @map("team_id")
+  team                          Team                      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  weeklyScheduleId              String                    @map("weekly_schedule_id")
+  weeklySchedule                WeeklySchedule            @relation(fields: [weeklyScheduleId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([weeklyScheduleId])
+  @@map("team_schedule_assignments")
+}
+
+model EmployeeScheduleAssignment {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  weeklyScheduleId              String                    @map("weekly_schedule_id")
+  weeklySchedule                WeeklySchedule            @relation(fields: [weeklyScheduleId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("employee_schedule_assignments")
+}
+
+enum FaceProfileStatus {
+  PENDING
+  ACTIVE
+  DISABLED
+  NEEDS_REENROLLMENT
+}
+
+enum FaceEmbeddingProvider {
+  DEEPFACE
+  INSIGHTFACE
+}
+
+enum FaceEmbeddingModel {
+  ARCFACE
+  FACENET
+  VGG_FACE
+}
+
+enum AttendanceSource {
+  OFFICE
+  FIELD
+  WFH
+}
+
+enum AttendanceEventType {
+  OFFICE_ACCESS
+  OFFICE_IN
+  OFFICE_OUT
+  FIELD_IN
+  FIELD_OUT
+  WFH_IN
+  WFH_OUT
+}
+
+enum AttendanceOrigin {
+  BIOMETRICS
+  MANUAL
+  /// Legacy automatic clock-out rows only; nothing writes AUTO any more.
+  AUTO
+  CORRECTION
+}
+
+enum AttendanceCorrectionKind {
+  ADD_PUNCH
+  VOID_PUNCH
+  CHANGE_ACCOUNT
+}
+
+enum AttendanceCorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum HolidayType {
+  REGULAR
+  SPECIAL_NON_WORKING
+  SPECIAL_WORKING
+}
+
+enum DayOfWeek {
+  SUNDAY
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+}

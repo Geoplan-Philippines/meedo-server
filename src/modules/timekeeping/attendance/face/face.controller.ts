@@ -39,7 +39,7 @@ export class FaceController {
     const { activeOrganizationId } = session.session;
 
     if (!activeOrganizationId) {
-      throw new ForbiddenException('No active organization selected');
+      throw new ForbiddenException('Select an organization first.');
     }
     
     return this.faceService.findMyFaceProfiles(id, activeOrganizationId);
@@ -70,7 +70,7 @@ export class FaceController {
     const { activeOrganizationId } = session.session;
 
     if (!activeOrganizationId) {
-      throw new ForbiddenException('No active organization selected');
+      throw new ForbiddenException('Select an organization first.');
     }
 
     return this.faceService.recognizeFace(image, activeOrganizationId, user);

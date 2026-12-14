@@ -1,0 +1,99 @@
+/// Unified audit trail across modules. `employeeId` is the person the entry
+/// is about; `actorMemberId` is who did it. `changes` holds field diffs.
+model AuditLog {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  module                        AuditModule
+  action                        AuditAction
+  description                   String
+
+  actorMemberId                 String?                   @map("actor_member_id")
+  actor                         Member?                   @relation(fields: [actorMemberId], references: [id], onDelete: SetNull)
+
+  employeeId                    String?                   @map("employee_id")
+  employee                      User?                     @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  entityType                    String?                   @map("entity_type")
+  entityId                      String?                   @map("entity_id")
+  changes                       Json?
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, module, createdAt(sort: Desc)])
+  @@index([actorMemberId])
+  @@index([employeeId])
+  @@index([organizationId, entityType, entityId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+enum AuditModule {
+  ATTENDANCE
+  TIMESHEET
+  TICKETS
+  USERS_AND_ROLES
+  SETTINGS
+  CLIENTS_AND_PROJECTS
+  DEPLOYMENTS
+}
+
+enum AuditAction {
+  CLOCK_IN
+  CLOCK_OUT
+  AUTO_CLOCK_OUT
+  ATTENDANCE_CORRECTION
+  SHIFT_CHANGED
+  SCHEDULE_CHANGED
+  HOLIDAY_CHANGED
+  SCHEDULE_ASSIGNMENT_CHANGED
+  ATTENDANCE_POLICY_CHANGED
+  BIOMETRIC_SYNC
+  ENTRY_CREATED
+  ENTRY_UPDATED
+  ENTRY_DELETED
+  SUBMITTED
+  APPROVED
+  REJECTED
+  WEEK_LOCKED
+  WEEK_UNLOCKED
+  EXPORTED
+  TICKET_CREATED
+  TICKET_EDITED
+  STATUS_CHANGED
+  ASSIGNEES_CHANGED
+  PRIORITY_CHANGED
+  TICKET_ARCHIVED
+  TICKET_DELETED
+  INVITE_SENT
+  INVITE_ACCEPTED
+  INVITE_REVOKED
+  ROLE_CHANGED
+  USER_DEACTIVATED
+  USER_REACTIVATED
+  ORGANIZATION_UPDATED
+  TICKET_STATUS_CHANGED
+  TICKET_CATEGORY_CHANGED
+  DEPARTMENT_CHANGED
+  SLA_POLICY_CHANGED
+  WEBHOOK_CHANGED
+  INTEGRATION_KEY_CHANGED
+  CLIENT_FIELD_CHANGED
+  PROJECT_FIELD_CHANGED
+  CLIENT_ARCHIVED
+  CLIENT_RESTORED
+  PROJECT_ARCHIVED
+  PROJECT_RESTORED
+  APPTIVO_SYNC
+  DEPLOYMENT_CREATED
+  DEPLOYMENT_UPDATED
+  DEPLOYMENT_ARCHIVED
+  DEPLOYMENT_RESTORED
+  DEPLOYED_EMPLOYEE_ADDED
+  DEPLOYED_EMPLOYEE_CHANGED
+  DEPLOYED_EMPLOYEE_REMOVED
+  CORRECTION_REQUESTED
+  CORRECTION_REJECTED
+}

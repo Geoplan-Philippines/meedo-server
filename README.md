@@ -1,32 +1,24 @@
-# 🦁 Meedo Backend Server
+# Meedo backend server
 
-[![NestJS](https://img.shields.io/badge/NestJS-E0234E?style=for-the-badge&logo=nestjs&logoColor=white)](https://nestjs.com/)
-[![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)](https://bun.sh/)
-[![Prisma](https://img.shields.io/badge/Prisma-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+NestJS API for Meedo. It uses Prisma, PostgreSQL, and the `pgvector` extension for face-recognition embeddings.
 
-A robust, high-performance NestJS backend service for the **Meedo** application. Powered by **Prisma** ORM and **PostgreSQL**, this service features an advanced face recognition module utilizing vector embeddings via **pgvector**.
+See [the data model guide](docs/DATA_MODEL.md) for internal projects, membership, tickets, timesheets, notifications, and manual Apptivo sync. Run `node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit` to type-check application code and specs. The single demo seed writes to the PostgreSQL database configured by the application's `DATABASE_URL`.
 
----
+## Stack
 
-## 🚀 Key Features
+- [NestJS](https://nestjs.com/) and [TypeScript](https://www.typescriptlang.org/)
+- [Bun](https://bun.sh/) for install and scripts
+- [Prisma](https://www.prisma.io/) for queries and migrations
+- [PostgreSQL](https://www.postgresql.org/) with `pgvector` for face-recognition embeddings
+- Better Auth for authentication
 
-*   **NestJS Architecture:** Built on top of TypeScript for clean, modular, and maintainable enterprise-grade backend design.
-*   **Bun Runtime:** Supercharged performance and faster package resolutions.
-*   **Prisma ORM:** Fully type-safe database queries and automated migrations.
-*   **Vector Embeddings:** Face recognition analytics powered by PostgreSQL's `pgvector` extension.
-*   **Secure Authentication:** Structured authentication flow integrated with Better Auth.
-
----
-
-## 📂 Project Structure
-
-Here is a quick overview of the key directories in the repository:
+## Project structure
 
 ```text
 ├── prisma/                 # Database schema definitions and migration history
-│   └── schema.prisma       # Core database schema model
+│   ├── schema/             # Prisma schema, one .prisma file per domain (see AGENTS.md)
+│   │   └── schema.prisma   # Generator and datasource only
+│   └── migrations/         # Migration history
 ├── src/                    # Main application source code
 │   ├── modules/            # Domain-specific modules (CRM, maintenance, etc.)
 │   ├── main.ts             # Application entrypoint
@@ -36,46 +28,31 @@ Here is a quick overview of the key directories in the repository:
 └── package.json            # Scripts, metadata, and dependencies
 ```
 
----
+## Setup
 
-## ⚙️ Quick Start Guide
+### 1. Clone the repository
 
-Follow these steps to set up the development environment on your local machine:
-
-### 1. Clone the Repository
-Clone the repository and navigate to the project root:
 ```bash
 git clone https://github.com/Geoplan-Philippines/meedo-server.git
 cd meedo-server
 ```
 
-### 2. Install Dependencies
-This project uses **Bun** as the primary package manager. Run the following command to install dependencies:
+### 2. Install dependencies
+
+This project uses Bun.
+
 ```bash
 bun install
 ```
 
-For users without Bun installed, execute the following command:
+### 3. Configure environment variables
 
-```bash
-Windows:
-powershell -c "irm bun.sh/install.ps1|iex"
-```
-Note: Bun requires Windows 10 version 1809 or later.
-
-```bash
-macOS & Linux:
-curl -fsSL https://bun.com/install | bash
-```
-Note: Linux users. The unzip package is required to install Bun. Use sudo apt install unzip to install the unzip package. Kernel version 5.6 or higher is recommended; Bun runs on kernels as old as 3.10 (RHEL 7) with graceful degradation of newer syscalls. Use uname -r to check your kernel version.
-
-### 3. Configure Environment Variables
-Copy the env template file to create your local environment file:
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and fill in the required configurations:
+Open `.env` and set these values:
+
 ```env
 # Basic App Settings
 NODE_ENV=development
@@ -91,98 +68,144 @@ BETTER_AUTH_SECRET=your-secret-key
 # Security & CORS Settings
 CORS_ALLOWED_ORIGINS=http://localhost:4200
 
+# Biometric devices send this in the x-biometric-key header (at least 32 characters).
+# The API will not start without it. Generate one with: openssl rand -hex 32
+BIOMETRIC_INGEST_KEY=replace_with_a_random_value_of_at_least_32_characters
+
 # Face Recognition Service
 FACE_API_BASE_URL=http://localhost:8001/api/v1
 FACE_API_TIMEOUT_MS=8000
 ```
 
----
+## Database
 
-## 🗄️ Database Setup
+### 1. Generate the Prisma client
 
-### 1. Install PostgreSQL if not yet already:
- - Download PostgreSQL from the official website: https://www.pgadmin.org/
- - Run the installer.
- - During installation:
-    - Keep the default components selected.
-    - Set a password for the postgres user.
-    - Keep the default port 5432.
- - Complete the installation.
-
-
-### 2. Install the pgvector Extension:
- - Download the latest pgvector here: https://drive.google.com/file/d/1QQc5sj_bJbt92AIrmXzcvqqVVWM6XghV/view
- - Move or Copy the files inside the **pgvector** to C:\Program Files\PostgreSQL\18\
-    ```bash
-    Example: 
-    Copy the vector.dll From C:\Users\<your pc>\Downloads\vector.v0.8.2-pg18\vector.v0.8.2-pg18\lib and move to C:\Program Files\PostgreSQL\18\lib\
-
-    Copy everything from C:\Users\<your pc>\Downloads\vector.v0.8.2-pg18\vector.v0.8.2-pg18\share\extension and move to C:\Program Files\PostgreSQL\18\share\extension
-
-    Copy the Vector folder from C:\Users\<your pc>\Downloads\vector.v0.8.2-pg18\vector.v0.8.2-pg18\include\server\extension and move to C:\Program Files\PostgreSQL\18\include\server\extension
-    ```
-
-### 3. Restart PostgreSQL
- - Press Win + R
-    - Type: services.msc
- - Find: postgresql-x64-18
- - Right Click postgresql-x64-18 then press Restart
-
-### 6. Generate Prisma Client
 ```bash
 bunx prisma generate
 ```
 
-### 7. Run Database Migrations
+### 2. Run migrations
+
 ```bash
 bunx prisma migrate dev
 ```
 
-> [!NOTE]
-> If you need to wipe and reset your database schema for clean re-migrations, you can run:
-> ```bash
-> bunx prisma migrate reset
-> ```
+### 3. Enable pgvector
 
----
+Run this SQL in the database, with pgAdmin, psql, or another SQL client:
 
-## 💻 Running the Server
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
 
-Use the following commands to run the application runtime:
+To wipe the schema and reapply migrations:
 
-### Development Mode (with Hot Reload)
+```bash
+bunx prisma migrate reset
+```
+
+## pgvector on Windows
+
+If StackBuilder does not include `pgvector`, install the binary yourself.
+
+1. Download the precompiled zip that matches your PostgreSQL version, for example `vector.v0.8.2-pg18.zip`. Ask the team if you need the binary.
+2. Extract the zip.
+3. Copy the extracted folders into the PostgreSQL install directory, usually `C:\Program Files\PostgreSQL\<version>\`:
+    * `bin/` into `C:\Program Files\PostgreSQL\<version>\bin\`
+    * `lib/` into `C:\Program Files\PostgreSQL\<version>\lib\`
+    * `share/` into `C:\Program Files\PostgreSQL\<version>\share\`
+4. Restart the service. Open `services.msc`, find `postgresql-x64-<version>`, and restart it.
+5. Connect to the database and run:
+
+    ```sql
+    CREATE EXTENSION IF NOT EXISTS vector;
+    ```
+
+## Run the server
+
+### Development, with reload
+
 ```bash
 bun run start:dev
 ```
 
-### Production Mode
+### Production
+
 ```bash
 bun run build
 bun run start:prod
 ```
 
-The server will initialize and listen on the configured port. By default:
-*   **Server URL:** [http://localhost:8000](http://localhost:8000)
-*   **API Base URL:** [http://localhost:8000/api/v1](http://localhost:8000/api/v1)
+The process listens on the configured port. Defaults:
 
----
+* Server: [http://localhost:8000](http://localhost:8000)
+* API base: [http://localhost:8000/api/v1](http://localhost:8000/api/v1)
 
-## 🧪 API Validation & Health Checks
+## Health check
 
-You can verify the status of the server by hitting the built-in health check endpoint:
-
-| Method | Endpoint | Description |
+| Method | Endpoint | What it checks |
 | :--- | :--- | :--- |
-| **GET** | `/api/v1/health` | Performs health checks on database connectivity and critical services. |
+| GET | `/api/v1/health` | Database connectivity and critical services |
 
+## Platform admin and the internal API
 
+Platform admins run the whole installation: they create organizations and
+their owners, add users, and suspend or reactivate organizations. The role is
+`users.platform_role = 'platform_admin'`, separate from organization roles.
 
----
+### Create the first platform admin
 
-## 📝 Important Notes & Best Practices
+Run this once per environment. It reads three values from the shell only (never
+from `.env`), refuses if a platform admin already exists, and refuses a password
+under 12 characters. An existing user with the email is promoted and keeps their
+password.
 
-> [!IMPORTANT]
-> *   **PostgreSQL Status:** Make sure your PostgreSQL server is up and running before booting the backend.
-> *   **Connection Ports:** Double-check the port inside your `DATABASE_URL` (e.g., `5432` or dockerized port `54321`).
-> *   **Face Recognition:** `pgvector` must be successfully registered in the database for face recognition features to operate.
-> *   **Production Credentials:** Never share or check-in actual credentials. Always use a strong, cryptographically secure `BETTER_AUTH_SECRET` in staging/production environments.
+```bash
+export PLATFORM_ADMIN_EMAIL=admin@example.com
+export PLATFORM_ADMIN_NAME="Platform Admin"
+read -rs PLATFORM_ADMIN_PASSWORD && export PLATFORM_ADMIN_PASSWORD   # not saved in shell history
+bun run platform:bootstrap
+```
+
+In the deployed container, pass the values from the host shell:
+
+```bash
+docker exec -e PLATFORM_ADMIN_EMAIL -e PLATFORM_ADMIN_NAME -e PLATFORM_ADMIN_PASSWORD <api-container> bun run platform:bootstrap
+```
+
+### Internal routes
+
+All under `/api/v1/internal`. Each needs a signed-in platform admin (401 signed
+out, 403 for anyone else) and allows 10 requests a minute per route. Every
+change is written to `platform_audit_logs`.
+
+| Method | Path | Body or query |
+| :--- | :--- | :--- |
+| POST | `/organizations` | `name`, optional `slug`, `owner: { name, email, password }` |
+| GET | `/organizations` | `page`, `limit`, `search`, `sortOrder` |
+| GET | `/organizations/:id` | |
+| POST | `/organizations/:id/users` | `email`, `role` (`owner`, `admin`, `member`), optional `teamId`; `name` and `password` for a new user |
+| POST | `/organizations/:id/suspend` | `reason` |
+| POST | `/organizations/:id/reactivate` | |
+| GET | `/audit-logs` | `page`, `limit`, `action`, `organizationId` |
+
+Organizations are created only here: `POST /api/v1/auth/organization/create`
+answers 404. A suspended organization's members can still sign in, but every
+org-scoped request answers 403 `This organization is suspended` and the
+notifications websocket refuses them.
+
+## Tests
+
+```bash
+bun run test               # Jest unit and HTTP tests
+bun run test:integration   # Bun: real better-auth organization creation and hooks
+```
+
+## Before you start
+
+* PostgreSQL has to be running before the API starts.
+* Check the port in `DATABASE_URL` (`5432`, or `54321` when Postgres runs in Docker).
+* Register `pgvector` in the database, or face recognition will not run.
+* Do not commit real credentials. Use a strong random `BETTER_AUTH_SECRET` in staging and production.
+* Set `BIOMETRIC_INGEST_KEY` in every environment, or the API exits at startup. Give biometric devices the same value.

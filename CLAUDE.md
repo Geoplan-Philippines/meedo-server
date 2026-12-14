@@ -5,6 +5,7 @@
 Before making changes, read and follow:
 
 - `.claude/rules/development-standards.md`
+- `AGENTS.md`
 
 ## Skills
 

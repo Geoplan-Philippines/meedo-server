@@ -1,0 +1,161 @@
+model Organization {
+  id                            String                    @id @default(uuid())
+  name                          String
+  slug                          String                    @unique
+  prefix                        String?                   @unique
+  logo                          String?
+  metadata                      String?
+  // Set by platform admins. A suspended organization's org-scoped API requests return 403.
+  status                        OrganizationStatus        @default(ACTIVE)
+  suspendedAt                   DateTime?                 @map("suspended_at")
+  suspendedReason               String?                   @map("suspended_reason")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  faceEmbeddings                FaceEmbedding[]
+  faceProfiles                  FaceProfile[]
+  invitations                   Invitation[]
+  members                       Member[]
+  ticketStatuses                TicketStatus[]
+  ticketCategories              TicketCategory[]
+  teams                         Team[]
+  tickets                       Tickets[]
+  projects                      Project[]
+  slaPolicies                   SlaPolicy[]
+  timesheetEntries              TimesheetEntry[]
+  timesheetPeriodLocks          TimesheetPeriodLock[]
+  timesheetAuditLogs            TimesheetAuditLog[]
+  attendancePolicy              AttendancePolicy?
+  shifts                        Shift[]
+  weeklySchedules               WeeklySchedule[]
+  holidays                      Holiday[]
+  teamScheduleAssignments       TeamScheduleAssignment[]
+  employeeScheduleAssignments   EmployeeScheduleAssignment[]
+  clients                       Client[]
+  maintenanceAuditLogs          MaintenanceAuditLog[]
+  auditLogs                     AuditLog[]
+  newsletterCampaigns           NewsletterCampaign[]
+  newsletterSubscribers         NewsletterSubscriber[]
+  leads                         Lead[]
+  fieldDefinitions              FieldDefinition[]
+  integrationKey                IntegrationKey?
+  webhookEndpoints              WebhookEndpoint[]
+  webhookDeliveries             WebhookDelivery[]
+  publicSubmitCounters          PublicSubmitCounter[]
+  projectMembers                ProjectMember[]
+  notifications                 Notification[]
+  deployments                   Deployment[]
+  deploymentMembers             DeploymentMember[]
+  attendanceCorrections         AttendanceCorrection[]
+  platformAuditLogs             PlatformAuditLog[]
+
+  @@map("organizations")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model Team {
+  id                            String                    @id @default(uuid())
+  name                          String
+  // Maintained by better-auth (>=1.7) for maximumMembersPerTeam; our direct Prisma writes don't update it.
+  memberCount                   Int                       @default(0) @map("member_count")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  teamMembers                   TeamMember[]
+  invitations                   Invitation[]
+  tickets                       Tickets[]
+  scheduleAssignment            TeamScheduleAssignment?
+
+  @@map("teams")
+  @@index([organizationId])
+  @@unique([organizationId, name])
+}
+
+model TeamMember {
+  id                            String                    @id @default(uuid())
+
+  teamId                        String                    @map("team_id")
+  team                          Team                      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Set by better-auth (>=1.7) on members it adds; null for rows written directly.
+  membershipKey                 String?                   @unique @map("membership_key")
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+model Member {
+  id                            String                    @id @default(uuid())
+  role                          String                    @default("member")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  ticketAssignees               TicketAssignee[]
+  ticketComments                TicketComment[]
+  ticketActivities              TicketActivity[]
+  approvedTimesheetEntries      TimesheetEntry[]          @relation("TimesheetEntryApprovedBy")
+  rejectedTimesheetEntries      TimesheetEntry[]          @relation("TimesheetEntryRejectedBy")
+  lockedTimesheetPeriods        TimesheetPeriodLock[]     @relation("TimesheetPeriodLockedBy")
+  unlockedTimesheetPeriods      TimesheetPeriodLock[]     @relation("TimesheetPeriodUnlockedBy")
+  timesheetAuditLogs            TimesheetAuditLog[]       @relation("TimesheetAuditActor")
+  maintenanceAuditLogs          MaintenanceAuditLog[]
+  auditLogs                     AuditLog[]
+  newsletterCampaigns           NewsletterCampaign[]
+  voidedAttendanceEvents        AttendanceEvent[]         @relation("AttendanceEventVoidedBy")
+  requestedAttendanceCorrections AttendanceCorrection[]   @relation("AttendanceCorrectionRequestedBy")
+  decidedAttendanceCorrections  AttendanceCorrection[]    @relation("AttendanceCorrectionDecidedBy")
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("members")
+}
+
+model Invitation {
+  id                            String                    @id @default(uuid())
+  email                         String
+  role                          String?
+  status                        String                    @default("pending")
+  expiresAt                     DateTime                  @map("expires_at")
+
+  inviterId                     String                    @map("inviter_id")
+  user                          User                      @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  teamId                        String?                   @map("team_id")
+  team                          Team?                     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([email])
+  @@index([teamId])
+  @@map("invitations")
+}

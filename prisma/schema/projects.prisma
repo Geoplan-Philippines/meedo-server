@@ -1,0 +1,111 @@
+model Project {
+  id                            String                    @id @default(uuid())
+  workOrderNumber               String?                   @map("work_order_number")
+  customerName                  String?                   @map("customer_name")
+  status                        String
+  total                         Float
+  reportedDate                  DateTime?                 @map("reported_date")
+  // Read-only Apptivo copies refreshed on every sync: subject of the source sales quote
+  // and the work order's fromObjectRefId.
+  quoteSubject                  String?                   @map("quote_subject")
+  apptivoQuoteRefId             String?                   @map("apptivo_quote_ref_id")
+  // Admin-owned; the Apptivo sync never writes these. Shown name: displayName,
+  // else quoteSubject, else workOrderNumber. Client links always belong to Meedo.
+  displayName                   String?                   @map("display_name")
+  // Retired legacy flag, preserved for historical audits; never used by sync or API edits.
+  clientLocked                  Boolean                   @default(false) @map("client_locked")
+
+  missingFromApptivoAt           DateTime?                 @map("missing_from_apptivo_at")
+  apptivoId                     String?                   @map("apptivo_id")
+  organizationId                String                    @map("organization_id")
+  clientId                      String?                   @map("client_id")
+
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+  isClosed                      Boolean                   @default(false) @map("is_closed")
+  archivedManually              Boolean                   @default(false) @map("archived_manually")
+  archivedAt                    DateTime?                 @map("archived_at")
+
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client                        Client?                   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  tickets                       Tickets[]
+  slaPolicies                   SlaPolicy[]
+  timesheetEntries              TimesheetEntry[]
+  members                       ProjectMember[]
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, apptivoId])
+  @@index([organizationId])
+  @@index([clientId])
+  @@map("projects")
+}
+
+model Client {
+  id                            String                    @id @default(uuid())
+  missingFromApptivoAt           DateTime?                 @map("missing_from_apptivo_at")
+  apptivoId                     String?                   @map("apptivo_id")
+  customerName                  String?                   @map("customer_name")
+  // Admin-owned; the Apptivo sync never writes it. Shown name: displayName, else customerName.
+  displayName                   String?                   @map("display_name")
+
+  isArchived                    Boolean                   @default(false) @map("is_archived")
+  archivedAt                    DateTime?                 @map("archived_at")
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  projects                      Project[]
+  deployments                   Deployment[]
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([organizationId, apptivoId])
+  @@index([organizationId])
+  @@map("clients")
+}
+
+model ProjectMember {
+  id                            String                    @id @default(uuid())
+  projectId                     String                    @map("project_id")
+  userId                        String                    @map("user_id")
+  organizationId                String                    @map("organization_id")
+  project                       Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user                          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+
+  @@unique([projectId, userId])
+  @@index([organizationId, userId])
+  @@map("project_members")
+}
+
+enum MaintenanceAuditEntity {
+  PROJECT
+  CLIENT
+}
+
+/// Who changed which admin-owned project/client field, and when.
+/// `changes` is { field: { from, to } } for the fields that changed.
+model MaintenanceAuditLog {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  entityType                    MaintenanceAuditEntity    @map("entity_type")
+  entityId                      String                    @map("entity_id")
+
+  actorMemberId                 String?                   @map("actor_member_id")
+  actor                         Member?                   @relation(fields: [actorMemberId], references: [id], onDelete: SetNull)
+
+  changes                       Json
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+
+  @@index([organizationId, entityType, entityId])
+  @@index([actorMemberId])
+  @@map("maintenance_audit_logs")
+}
