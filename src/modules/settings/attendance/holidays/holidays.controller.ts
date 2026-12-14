@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestj
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 
 import { CurrentOrganizationId } from '../../../../common/decorators/current-organization-id.decorator';
+import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import { ClearHolidaysQueryDTO } from './dto/clear-holidays-query.dto';
 import { CreateHolidayDTO } from './dto/create-holiday.dto';
 import { GenerateHolidaysDTO } from './dto/generate-holidays.dto';
@@ -24,8 +25,12 @@ export class HolidaysController {
 
   @AllowAnonymous()
   @Post()
-  createHoliday(@Body() body: CreateHolidayDTO, @CurrentOrganizationId() organizationId: string) {
-    return this.holidaysService.createHoliday(body, organizationId);
+  createHoliday(
+    @Body() body: CreateHolidayDTO,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.holidaysService.createHoliday(body, organizationId, actorUserId);
   }
 
   /** Import a year's public holidays from an external provider. */
@@ -34,8 +39,9 @@ export class HolidaysController {
   generateHolidays(
     @Body() body: GenerateHolidaysDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.holidaysService.generate(body, organizationId);
+    return this.holidaysService.generate(body, organizationId, actorUserId);
   }
 
   /** Delete every holiday in one year. Year is required to prevent a blanket wipe. */
@@ -44,8 +50,9 @@ export class HolidaysController {
   clearYear(
     @Query() query: ClearHolidaysQueryDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.holidaysService.clearYear(organizationId, query.year);
+    return this.holidaysService.clearYear(organizationId, query.year, actorUserId);
   }
 
   @AllowAnonymous()
@@ -54,13 +61,18 @@ export class HolidaysController {
     @Param('id') id: string,
     @Body() body: UpdateHolidayDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.holidaysService.updateHoliday(id, body, organizationId);
+    return this.holidaysService.updateHoliday(id, body, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
   @Delete(':id')
-  deleteHoliday(@Param('id') id: string, @CurrentOrganizationId() organizationId: string) {
-    return this.holidaysService.deleteHoliday(id, organizationId);
+  deleteHoliday(
+    @Param('id') id: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.holidaysService.deleteHoliday(id, organizationId, actorUserId);
   }
 }

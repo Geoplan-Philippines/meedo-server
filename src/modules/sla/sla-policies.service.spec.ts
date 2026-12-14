@@ -21,7 +21,12 @@ const mockPolicy = {
   project:              null,
 };
 
+const ADMIN_USER_ID = 'admin-user';
+
 const mockPrismaService = {
+  member: {
+    findUnique: jest.fn(),
+  },
   slaPolicy: {
     findMany:  jest.fn(),
     findFirst: jest.fn(),
@@ -47,6 +52,8 @@ describe('SlaPoliciesService', () => {
 
     service = module.get<SlaPoliciesService>(SlaPoliciesService);
     jest.resetAllMocks();
+    // Every write checks the caller's role first; these tests act as an organization admin.
+    mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
   });
 
   describe('getAllSlaPolicies', () => {
@@ -106,7 +113,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
       mockPrismaService.slaPolicy.create.mockResolvedValue(mockPolicy);
 
-      const result = await service.createSlaPolicy(dto, 'org-geo');
+      const result = await service.createSlaPolicy(dto, 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.slaPolicy.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -125,7 +132,7 @@ describe('SlaPoliciesService', () => {
     it('throws ConflictException when duplicate org + project combo exists', async () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(mockPolicy);
 
-      await expect(service.createSlaPolicy(dto, 'org-geo')).rejects.toThrow(
+      await expect(service.createSlaPolicy(dto, 'org-geo', ADMIN_USER_ID)).rejects.toThrow(
         ConflictException,
       );
     });
@@ -135,7 +142,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.createSlaPolicy({ ...dto, projectId: 'bad-project' }, 'org-geo'),
+        service.createSlaPolicy({ ...dto, projectId: 'bad-project' }, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -144,7 +151,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
       mockPrismaService.slaPolicy.create.mockResolvedValue(mockPolicy);
 
-      await service.createSlaPolicy({ ...dto, priority: 'LOW', projectId: 'project-1' }, 'org-geo');
+      await service.createSlaPolicy({ ...dto, priority: 'LOW', projectId: 'project-1' }, 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.slaPolicy.findFirst).toHaveBeenCalledWith({
         where: { organizationId: 'org-geo', projectId: 'project-1', priority: 'LOW', isArchived: false },
@@ -157,7 +164,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.project.findFirst.mockResolvedValue({ id: 'project-1', isArchived: true });
 
       await expect(
-        service.createSlaPolicy({ ...dto, projectId: 'project-1' }, 'org-geo'),
+        service.createSlaPolicy({ ...dto, projectId: 'project-1' }, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(BadRequestException);
       expect(mockPrismaService.slaPolicy.create).not.toHaveBeenCalled();
     });
@@ -171,7 +178,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(mockPolicy);
       mockPrismaService.slaPolicy.update.mockResolvedValue(updated);
 
-      const result = await service.updateSlaPolicy('sla-uuid-1', dto, 'org-geo');
+      const result = await service.updateSlaPolicy('sla-uuid-1', dto, 'org-geo', ADMIN_USER_ID);
 
       expect(result.name).toBe('Updated SLA');
     });
@@ -180,7 +187,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.updateSlaPolicy('bad-id', dto, 'org-geo'),
+        service.updateSlaPolicy('bad-id', dto, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -191,7 +198,7 @@ describe('SlaPoliciesService', () => {
         service.updateSlaPolicy(
           'sla-uuid-1',
           { firstResponseMinutes: 480, resolutionMinutes: 60 },
-          'org-geo',
+          'org-geo', ADMIN_USER_ID,
         ),
       ).rejects.toThrow(BadRequestException);
     });
@@ -205,7 +212,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.project.findFirst.mockResolvedValue({ id: 'project-1' });
 
       await expect(
-        service.updateSlaPolicy('sla-uuid-1', { projectId: 'project-1' }, 'org-geo'),
+        service.updateSlaPolicy('sla-uuid-1', { projectId: 'project-1' }, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -216,7 +223,7 @@ describe('SlaPoliciesService', () => {
         .mockResolvedValueOnce({ id: 'sla-uuid-2' });
 
       await expect(
-        service.updateSlaPolicy('sla-uuid-1', { priority: 'URGENT' }, 'org-geo'),
+        service.updateSlaPolicy('sla-uuid-1', { priority: 'URGENT' }, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(ConflictException);
       expect(mockPrismaService.slaPolicy.findFirst).toHaveBeenLastCalledWith({
         where: { organizationId: 'org-geo', projectId: 'project-1', priority: 'URGENT', isArchived: false, id: { not: 'sla-uuid-1' } },
@@ -229,7 +236,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.project.findFirst.mockResolvedValue({ id: 'project-gone', isArchived: true });
 
       await expect(
-        service.updateSlaPolicy('sla-uuid-1', { projectId: 'project-gone' }, 'org-geo'),
+        service.updateSlaPolicy('sla-uuid-1', { projectId: 'project-gone' }, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(BadRequestException);
       expect(mockPrismaService.slaPolicy.update).not.toHaveBeenCalled();
     });
@@ -240,7 +247,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.project.findFirst.mockResolvedValue({ id: 'project-gone', isArchived: true });
       mockPrismaService.slaPolicy.update.mockResolvedValue({ ...onArchived, name: 'Renamed' });
 
-      await service.updateSlaPolicy('sla-uuid-1', { name: 'Renamed', projectId: 'project-gone' }, 'org-geo');
+      await service.updateSlaPolicy('sla-uuid-1', { name: 'Renamed', projectId: 'project-gone' }, 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.slaPolicy.update).toHaveBeenCalled();
     });
@@ -255,7 +262,7 @@ describe('SlaPoliciesService', () => {
       const result = await service.updateSlaPolicyDocument(
         'sla-uuid-1',
         'org-geo',
-        'https://example.com/sla.pdf',
+        'https://example.com/sla.pdf', ADMIN_USER_ID,
       );
 
       expect(mockPrismaService.slaPolicy.update).toHaveBeenCalledWith(
@@ -270,7 +277,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.updateSlaPolicyDocument('bad-id', 'org-geo', 'https://example.com/sla.pdf'),
+        service.updateSlaPolicyDocument('bad-id', 'org-geo', 'https://example.com/sla.pdf', ADMIN_USER_ID),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -282,7 +289,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(withDoc);
       mockPrismaService.slaPolicy.update.mockResolvedValue(withoutDoc);
 
-      const result = await service.removeSlaPolicyDocument('sla-uuid-1', 'org-geo');
+      const result = await service.removeSlaPolicyDocument('sla-uuid-1', 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.slaPolicy.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: { documentUrl: null } }),
@@ -294,7 +301,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.removeSlaPolicyDocument('bad-id', 'org-geo'),
+        service.removeSlaPolicyDocument('bad-id', 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -302,7 +309,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(mockPolicy);
 
       await expect(
-        service.removeSlaPolicyDocument('sla-uuid-1', 'org-geo'),
+        service.removeSlaPolicyDocument('sla-uuid-1', 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -312,7 +319,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(mockPolicy);
       mockPrismaService.slaPolicy.update.mockResolvedValue({ ...mockPolicy, isArchived: true });
 
-      await service.deleteSlaPolicy('sla-uuid-1', 'org-geo');
+      await service.deleteSlaPolicy('sla-uuid-1', 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.slaPolicy.update).toHaveBeenCalledWith({
         where: { id: 'sla-uuid-1' },
@@ -324,7 +331,7 @@ describe('SlaPoliciesService', () => {
       mockPrismaService.slaPolicy.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.deleteSlaPolicy('bad-id', 'org-geo'),
+        service.deleteSlaPolicy('bad-id', 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(NotFoundException);
     });
   });

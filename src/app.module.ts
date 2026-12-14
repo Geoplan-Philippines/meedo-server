@@ -10,6 +10,7 @@ import { HealthModule } from './core/health/health.module';
 import { auth } from "./core/auth/auth";
 import { PrismaModule } from './core/database/prisma.module';
 import { RateLimitModule } from './core/security/rate-limit.module';
+import { OrganizationStatusModule } from './core/organization-status/organization-status.module';
 import { ResponseInteceptor } from './common/interceptors/response.interceptors';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 
@@ -31,6 +32,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { AuditLogModule } from './modules/audit-log/audit-log.module';
 import { DeploymentsModule } from './modules/deployments/deployments.module';
 import { DeploymentReportModule } from './modules/deployment-report/deployment-report.module';
+import { InternalModule } from './modules/internal/internal.module';
 
 @Module({
   imports: [
@@ -39,6 +41,8 @@ import { DeploymentReportModule } from './modules/deployment-report/deployment-r
     }),
     ScheduleModule.forRoot(),
     AuthModule.forRoot({ auth }),
+    // Must stay right after AuthModule: its global guard reads the session AuthGuard attaches.
+    OrganizationStatusModule,
     PrismaModule,
     HealthModule,
     RateLimitModule,
@@ -58,6 +62,7 @@ import { DeploymentReportModule } from './modules/deployment-report/deployment-r
     AuditLogModule,
     DeploymentsModule,
     DeploymentReportModule,
+    InternalModule,
   ],
   controllers: [AppController],
   providers: [

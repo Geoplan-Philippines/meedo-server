@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../core/database/prisma.service';
+import { resolveAdminActor } from '../../../common/utils/org-admin';
 import { PaginatedResponse } from '../../../common/responses/paginated-api.response';
 import { containsInsensitive, pageArgs, toPage } from '../../../common/utils/pagination.util';
 import { GetTeamsQueryDTO } from './dto/get-teams-query.dto';
@@ -25,6 +26,8 @@ const TEAM_LIST_SELECT = {
 } satisfies Prisma.TeamSelect;
 
 export type TeamListRow = Omit<Prisma.TeamGetPayload<{ select: typeof TEAM_LIST_SELECT }>, '_count'> & { memberCount: number };
+
+const TEAM_ADMIN_MESSAGE = 'Only organization owners and admins can change team members.';
 
 @Injectable()
 export class TeamsService {
@@ -77,7 +80,8 @@ export class TeamsService {
    * member is a no-op that returns the existing link (never a duplicate or error),
    * so this endpoint never removes or overwrites data.
    */
-  async addTeamMember(teamId: string, userId: string, organizationId: string) {
+  async addTeamMember(teamId: string, userId: string, organizationId: string, actorUserId: string | undefined) {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
     await this.assertTeamInOrg(teamId, organizationId);
     await this.assertOrgMember(userId, organizationId);
     return this.prisma.teamMember.upsert({
@@ -93,7 +97,8 @@ export class TeamsService {
    * link row. The user, their org membership, and their ticket history are all
    * untouched. Idempotent: removing a member who isn't on the team is a no-op.
    */
-  async removeTeamMember(teamId: string, userId: string, organizationId: string) {
+  async removeTeamMember(teamId: string, userId: string, organizationId: string, actorUserId: string | undefined) {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
     await this.assertTeamInOrg(teamId, organizationId);
     await this.prisma.teamMember.deleteMany({ where: { teamId, userId } });
     return { teamId, userId };

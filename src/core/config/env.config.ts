@@ -41,6 +41,10 @@ const schema = z.object({
   HIKVISION_USERNAME: z.string().optional(),
   HIKVISION_PASSWORD: z.string().optional(),
 
+  // Shared secret the on-premise biometric agent sends as `x-biometric-key` to
+  // POST /attendance/event and /attendance/events/biometric/batch.
+  BIOMETRIC_INGEST_KEY: z.string().min(32, 'BIOMETRIC_INGEST_KEY must be at least 32 characters.'),
+
   // Google OAuth2 for social sign-in. Optional; Google button is hidden when absent.
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),

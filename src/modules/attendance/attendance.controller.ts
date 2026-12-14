@@ -3,6 +3,7 @@ import { AllowAnonymous, OptionalAuth } from '@thallesp/nestjs-better-auth';
 import { Observable } from 'rxjs';
 import { AttendanceUpdatesGuard } from './attendance-updates.guard';
 import type { AttendanceUpdatesRequest } from './attendance-updates.guard';
+import { BiometricKeyGuard } from './biometrics/biometric-key.guard';
 
 import { PaginatedResponse } from 'src/common/responses/paginated-api.response';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -79,8 +80,9 @@ export class AttendanceController {
     return this.attendanceService.getActiveDeployments(organizationId, callerId, query);
   }
 
-  /** Machine-to-machine receiver used by the on-premise Hikvision sync agent. */
+  /** Machine-to-machine receiver used by the on-premise Hikvision sync agent. Needs x-biometric-key. */
   @AllowAnonymous()
+  @UseGuards(BiometricKeyGuard)
   @Post('event')
   async ingestBiometricEvent(@Body() body: IngestBiometricEventDTO): Promise<{ ingested: number }> {
     const result = await this.attendanceService.ingestBiometricAccessDetailed([{
@@ -91,8 +93,9 @@ export class AttendanceController {
     return { ingested: result.ingested };
   }
 
-  /** Batch receiver used by the real-time on-premise agent. */
+  /** Batch receiver used by the real-time on-premise agent. Needs x-biometric-key. */
   @AllowAnonymous()
+  @UseGuards(BiometricKeyGuard)
   @Post('events/biometric/batch')
   async ingestBiometricEvents(
     @Body() body: IngestBiometricEventsDTO,

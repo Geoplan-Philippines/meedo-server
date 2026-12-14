@@ -6,6 +6,8 @@ model User {
   image                         String?                   @map("image_url")
   employeeCode                  String?                   @unique @map("employee_code")
   biometricsId                  String?                   @unique @map("biometrics_id")
+  // Platform-level role, separate from the organization Member.role. "platform_admin" or null.
+  platformRole                  String?                   @map("platform_role")
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
@@ -28,6 +30,8 @@ model User {
   scheduleAssignments           EmployeeScheduleAssignment[]
   deploymentMemberships         DeploymentMember[]
   attendanceCorrections         AttendanceCorrection[]
+  platformAuditActions          PlatformAuditLog[]        @relation("PlatformAuditActor")
+  platformAuditTargets          PlatformAuditLog[]        @relation("PlatformAuditTargetUser")
 
   @@map("users")
 }

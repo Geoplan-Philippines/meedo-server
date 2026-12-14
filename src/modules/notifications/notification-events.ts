@@ -11,4 +11,13 @@ export class NotificationEvents {
     try { this.server?.to(notificationRoom(userId)).emit(event, payload); }
     catch { this.logger.warn('Notification socket emit failed.'); }
   }
+
+  /** Closes open sockets whose session was in the organization, e.g. right after it is suspended. */
+  disconnectOrganization(organizationId: string): void {
+    try {
+      for (const socket of this.server?.sockets.values() ?? []) {
+        if ((socket.data as { organizationId?: string }).organizationId === organizationId) socket.disconnect(true);
+      }
+    } catch { this.logger.warn('Notification socket disconnect failed.'); }
+  }
 }

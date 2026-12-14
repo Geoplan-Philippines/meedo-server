@@ -3,6 +3,7 @@ import { GetWeeklySchedulesQueryDTO } from './dto/get-weekly-schedules-query.dto
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 
 import { CurrentOrganizationId } from '../../../../common/decorators/current-organization-id.decorator';
+import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import { CreateWeeklyScheduleDTO } from './dto/create-weekly-schedule.dto';
 import { SetScheduleDaysDTO } from './dto/set-schedule-days.dto';
 import { UpdateWeeklyScheduleDTO } from './dto/update-weekly-schedule.dto';
@@ -29,8 +30,9 @@ export class WeeklySchedulesController {
   createSchedule(
     @Body() body: CreateWeeklyScheduleDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.weeklySchedulesService.createSchedule(body, organizationId);
+    return this.weeklySchedulesService.createSchedule(body, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -39,8 +41,9 @@ export class WeeklySchedulesController {
     @Param('id') id: string,
     @Body() body: UpdateWeeklyScheduleDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.weeklySchedulesService.updateSchedule(id, body, organizationId);
+    return this.weeklySchedulesService.updateSchedule(id, body, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -49,19 +52,28 @@ export class WeeklySchedulesController {
     @Param('id') id: string,
     @Body() body: SetScheduleDaysDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.weeklySchedulesService.setDays(id, body, organizationId);
+    return this.weeklySchedulesService.setDays(id, body, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
   @Patch(':id/default')
-  setDefault(@Param('id') id: string, @CurrentOrganizationId() organizationId: string) {
-    return this.weeklySchedulesService.setDefault(id, organizationId);
+  setDefault(
+    @Param('id') id: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.weeklySchedulesService.setDefault(id, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
   @Delete(':id')
-  deleteSchedule(@Param('id') id: string, @CurrentOrganizationId() organizationId: string) {
-    return this.weeklySchedulesService.deleteSchedule(id, organizationId);
+  deleteSchedule(
+    @Param('id') id: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.weeklySchedulesService.deleteSchedule(id, organizationId, actorUserId);
   }
 }

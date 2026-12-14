@@ -1,6 +1,5 @@
-import { ForbiddenException } from '@nestjs/common';
 import { AuditAction, AuditModule, Prisma } from '@prisma/client';
-import { isOrgAdminRole } from '../../../common/constants/org-roles.constants';
+import { resolveAdminActor as resolveOrgAdminActor } from '../../../common/utils/org-admin';
 
 /** { field: { from, to } } for each field whose value changed. */
 export type FieldChanges = Record<string, { from: unknown; to: unknown }>;
@@ -20,22 +19,17 @@ export function diffFields<T extends Record<string, unknown>>(current: T, next: 
  * Member id of the acting owner/admin. The controllers already guard these edits with
  * @OrgRoles; this repeats the check next to the write so the rule holds for any caller.
  */
-export async function resolveAdminActor(
+export function resolveAdminActor(
   db: Pick<Prisma.TransactionClient, 'member'>,
   organizationId: string,
   userId: string | undefined,
 ): Promise<string> {
-  const member = userId
-    ? await db.member.findUnique({
-        where: { organizationId_userId: { organizationId, userId } },
-        select: { id: true, role: true },
-      })
-    : null;
-
-  if (!member || !isOrgAdminRole(member.role)) {
-    throw new ForbiddenException('Only organization owners and admins can edit projects and clients.');
-  }
-  return member.id;
+  return resolveOrgAdminActor(
+    db,
+    organizationId,
+    userId,
+    'Only organization owners and admins can edit projects and clients.',
+  );
 }
 
 export type MaintenanceEntityKind = 'project' | 'client';

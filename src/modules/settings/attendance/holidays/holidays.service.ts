@@ -8,7 +8,8 @@ import { GetHolidaysQueryDTO } from './dto/get-holidays-query.dto';
 import { CreateHolidayDTO } from './dto/create-holiday.dto';
 import { GenerateHolidaysDTO } from './dto/generate-holidays.dto';
 import { UpdateHolidayDTO } from './dto/update-holiday.dto';
-import { parseDateOnly } from '../shared/attendance-settings.util';
+import { ATTENDANCE_SETTINGS_ADMIN_MESSAGE, parseDateOnly } from '../shared/attendance-settings.util';
+import { resolveAdminActor } from '../../../../common/utils/org-admin';
 
 /** Shape of one entry from the Nager.Date public-holiday API. */
 interface NagerHoliday {
@@ -60,7 +61,8 @@ export class HolidaysService {
     return toPage(holidays, total, query);
   }
 
-  async createHoliday(data: CreateHolidayDTO, organizationId: string): Promise<Holiday> {
+  async createHoliday(data: CreateHolidayDTO, organizationId: string, actorUserId: string | undefined): Promise<Holiday> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     return this.prisma.holiday.create({
       data: {
         name: data.name.trim(),
@@ -76,7 +78,9 @@ export class HolidaysService {
     id: string,
     data: UpdateHolidayDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<Holiday> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertOwned(id, organizationId);
     return this.prisma.holiday.update({
       where: { id },
@@ -89,14 +93,16 @@ export class HolidaysService {
     });
   }
 
-  async deleteHoliday(id: string, organizationId: string): Promise<{ id: string }> {
+  async deleteHoliday(id: string, organizationId: string, actorUserId: string | undefined): Promise<{ id: string }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertOwned(id, organizationId);
     await this.prisma.holiday.delete({ where: { id } });
     return { id };
   }
 
   /** Delete every holiday dated within the given year for the organization. */
-  async clearYear(organizationId: string, year: number): Promise<{ deleted: number }> {
+  async clearYear(organizationId: string, year: number, actorUserId: string | undefined): Promise<{ deleted: number }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     const result = await this.prisma.holiday.deleteMany({
       where: {
         organizationId,
@@ -118,7 +124,9 @@ export class HolidaysService {
   async generate(
     data: GenerateHolidaysDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<{ imported: number; skipped: number }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     const countryCode = (data.countryCode ?? 'PH').toUpperCase();
     const holidays = await this.fetchPublicHolidays(data.year, countryCode);
 

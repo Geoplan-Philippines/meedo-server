@@ -16,7 +16,12 @@ const mockStatus = {
   updatedAt: new Date(),
 };
 
+const ADMIN_USER_ID = 'admin-user';
+
 const mockPrismaService = {
+  member: {
+    findUnique: jest.fn(),
+  },
   ticketStatus: {
     findMany: jest.fn(),
     findFirst: jest.fn(),
@@ -52,6 +57,8 @@ describe('StatusesService', () => {
 
     service = module.get<StatusesService>(StatusesService);
     jest.resetAllMocks();
+    // Every write checks the caller's role first; these tests act as an organization admin.
+    mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
   });
 
   describe('createStatus', () => {
@@ -60,7 +67,7 @@ describe('StatusesService', () => {
     it('creates and returns a status', async () => {
       mockPrismaService.ticketStatus.create.mockResolvedValue(mockStatus);
 
-      const result = await service.createStatus(dto, 'org-geo');
+      const result = await service.createStatus(dto, 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.ticketStatus.create).toHaveBeenCalledWith({
         data: {
@@ -81,7 +88,7 @@ describe('StatusesService', () => {
       mockPrismaService.ticketStatus.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.updateStatus('status-uuid-1', { name: 'Closed' }, 'different-org'),
+        service.updateStatus('status-uuid-1', { name: 'Closed' }, 'different-org', ADMIN_USER_ID),
       ).rejects.toThrow(NotFoundException);
       expect(mockPrismaService.ticketStatus.update).not.toHaveBeenCalled();
     });
@@ -90,7 +97,7 @@ describe('StatusesService', () => {
       mockPrismaService.ticketStatus.findFirst.mockResolvedValue({ isSystem: true });
 
       await expect(
-        service.updateStatus('status-uuid-1', { name: 'Closed' }, 'org-geo'),
+        service.updateStatus('status-uuid-1', { name: 'Closed' }, 'org-geo', ADMIN_USER_ID),
       ).rejects.toThrow(BadRequestException);
       expect(mockPrismaService.ticketStatus.update).not.toHaveBeenCalled();
     });
@@ -100,7 +107,7 @@ describe('StatusesService', () => {
       const updated = { ...mockStatus, name: 'Closed' };
       mockPrismaService.ticketStatus.update.mockResolvedValue(updated);
 
-      const result = await service.updateStatus('status-uuid-1', { name: 'Closed' }, 'org-geo');
+      const result = await service.updateStatus('status-uuid-1', { name: 'Closed' }, 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.ticketStatus.update).toHaveBeenCalledWith({
         where: { id: 'status-uuid-1', organizationId: 'org-geo' },
@@ -114,7 +121,7 @@ describe('StatusesService', () => {
     it('rejects archiving system statuses', async () => {
       mockPrismaService.ticketStatus.findFirst.mockResolvedValue({ isSystem: true });
 
-      await expect(service.archiveStatus('status-uuid-1', 'org-geo')).rejects.toThrow(
+      await expect(service.archiveStatus('status-uuid-1', 'org-geo', ADMIN_USER_ID)).rejects.toThrow(
         BadRequestException,
       );
       expect(mockPrismaService.ticketStatus.update).not.toHaveBeenCalled();
@@ -125,7 +132,7 @@ describe('StatusesService', () => {
       const archived = { ...mockStatus, isArchived: true };
       mockPrismaService.ticketStatus.update.mockResolvedValue(archived);
 
-      const result = await service.archiveStatus('status-uuid-1', 'org-geo');
+      const result = await service.archiveStatus('status-uuid-1', 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.ticketStatus.update).toHaveBeenCalledWith({
         where: { id: 'status-uuid-1', organizationId: 'org-geo' },
@@ -139,7 +146,7 @@ describe('StatusesService', () => {
     it('rejects restoring system statuses', async () => {
       mockPrismaService.ticketStatus.findFirst.mockResolvedValue({ isSystem: true });
 
-      await expect(service.restoreStatus('status-uuid-1', 'org-geo')).rejects.toThrow(
+      await expect(service.restoreStatus('status-uuid-1', 'org-geo', ADMIN_USER_ID)).rejects.toThrow(
         BadRequestException,
       );
       expect(mockPrismaService.ticketStatus.update).not.toHaveBeenCalled();
@@ -150,7 +157,7 @@ describe('StatusesService', () => {
       const restored = { ...mockStatus, isArchived: false };
       mockPrismaService.ticketStatus.update.mockResolvedValue(restored);
 
-      const result = await service.restoreStatus('status-uuid-1', 'org-geo');
+      const result = await service.restoreStatus('status-uuid-1', 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.ticketStatus.update).toHaveBeenCalledWith({
         where: { id: 'status-uuid-1', organizationId: 'org-geo' },

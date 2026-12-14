@@ -7,6 +7,7 @@ import {
 import { Prisma, TicketPriority } from '@prisma/client';
 
 import { PrismaService } from '../../core/database/prisma.service';
+import { resolveAdminActor } from '../../common/utils/org-admin';
 import { assertProjectAssignable } from '../maintenance/projects/utils/assert-project-assignable';
 import { PaginatedResponse } from 'src/common/responses/paginated-api.response';
 import { CreateSlaPolicyDTO } from './dto/create-sla-policy.dto';
@@ -27,6 +28,8 @@ const SLA_POLICY_INCLUDE = {
 } satisfies Prisma.SlaPolicyInclude;
 
 type SlaPolicyWithRelations = Prisma.SlaPolicyGetPayload<{ include: typeof SLA_POLICY_INCLUDE }>;
+
+const SLA_ADMIN_MESSAGE = 'Only organization owners and admins can manage SLA policies.';
 
 @Injectable()
 export class SlaPoliciesService {
@@ -85,7 +88,9 @@ export class SlaPoliciesService {
   async createSlaPolicy(
     data: CreateSlaPolicyDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<SlaPolicyWithRelations> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, SLA_ADMIN_MESSAGE);
     await this.validateProjectReference(data.projectId, organizationId, null);
     await this.assertNoDuplicate(organizationId, data.projectId ?? null, data.priority);
 
@@ -108,7 +113,9 @@ export class SlaPoliciesService {
     id: string,
     data: UpdateSlaPolicyDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<SlaPolicyWithRelations> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, SLA_ADMIN_MESSAGE);
     const existing = await this.prisma.slaPolicy.findFirst({
       where: { id, organizationId, isArchived: false },
     });
@@ -149,7 +156,9 @@ export class SlaPoliciesService {
     id: string,
     organizationId: string,
     documentUrl: string,
+    actorUserId: string | undefined,
   ): Promise<SlaPolicyWithRelations> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, SLA_ADMIN_MESSAGE);
     const existing = await this.prisma.slaPolicy.findFirst({
       where: { id, organizationId, isArchived: false },
     });
@@ -166,7 +175,9 @@ export class SlaPoliciesService {
   async removeSlaPolicyDocument(
     id: string,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<SlaPolicyWithRelations> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, SLA_ADMIN_MESSAGE);
     const existing = await this.prisma.slaPolicy.findFirst({
       where: { id, organizationId, isArchived: false },
     });
@@ -181,7 +192,8 @@ export class SlaPoliciesService {
     });
   }
 
-  async deleteSlaPolicy(id: string, organizationId: string): Promise<void> {
+  async deleteSlaPolicy(id: string, organizationId: string, actorUserId: string | undefined): Promise<void> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, SLA_ADMIN_MESSAGE);
     const existing = await this.prisma.slaPolicy.findFirst({
       where: { id, organizationId, isArchived: false },
     });

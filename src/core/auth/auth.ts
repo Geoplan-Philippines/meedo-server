@@ -1,11 +1,11 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { organization } from "better-auth/plugins";
 import { createAuthMiddleware, APIError } from "better-auth/api";
 
 import { env } from "../config/env.config";
 import { prisma } from "../database/prisma.client";
-import { sessionHooks, organizationHooks, inviteGuardHook } from "./auth.hooks";
+import { sessionHooks, inviteGuardHook } from "./auth.hooks";
+import { AUTH_DISABLED_PATHS, createOrganizationPlugin } from "./organization-plugin";
 import { sessionDiagnostics } from "./session-diagnostics.plugin";
 
 export const auth = betterAuth({
@@ -15,6 +15,9 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: 'postgresql' }),
 
   advanced: { database: { generateId: false } },
+
+  // Only the platform internal API creates organizations (see organization-plugin.ts).
+  disabledPaths: AUTH_DISABLED_PATHS,
 
   emailAndPassword: {
     enabled: true,
@@ -42,11 +45,7 @@ export const auth = betterAuth({
   },
 
   plugins: [
-    organization({
-      teams: { enabled: true },
-      organizationHooks,
-      invitationExpiresIn: 60 * 60 * 24 * 7, // 7 days
-    }),
+    createOrganizationPlugin(),
     // Says in the API log why a session 401 happened; better-auth reports them all as "Unauthorized".
     sessionDiagnostics(),
   ],

@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma, Shift } from '@prisma/client';
 
 import { PrismaService } from '../../../../core/database/prisma.service';
+import { resolveAdminActor } from '../../../../common/utils/org-admin';
+import { ATTENDANCE_SETTINGS_ADMIN_MESSAGE } from '../shared/attendance-settings.util';
 import { PaginatedResponse } from '../../../../common/responses/paginated-api.response';
 import { containsInsensitive, pageArgs, toPage } from '../../../../common/utils/pagination.util';
 import { GetShiftsQueryDTO } from './dto/get-shifts-query.dto';
@@ -38,7 +40,8 @@ export class ShiftsService {
     return { ...page, meta: { ...page.meta, archivedCount } };
   }
 
-  async createShift(data: CreateShiftDTO, organizationId: string): Promise<Shift> {
+  async createShift(data: CreateShiftDTO, organizationId: string, actorUserId: string | undefined): Promise<Shift> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     const name = data.name.trim();
     await this.assertNameAvailable(organizationId, name);
 
@@ -57,7 +60,13 @@ export class ShiftsService {
     });
   }
 
-  async updateShift(id: string, data: UpdateShiftDTO, organizationId: string): Promise<Shift> {
+  async updateShift(
+    id: string,
+    data: UpdateShiftDTO,
+    organizationId: string,
+    actorUserId: string | undefined,
+  ): Promise<Shift> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.getOwnedShift(id, organizationId);
 
     const name = data.name?.trim();
@@ -81,7 +90,8 @@ export class ShiftsService {
   }
 
   /** Archived shifts are hidden from pickers but preserved so schedules keep their reference. */
-  async archiveShift(id: string, organizationId: string): Promise<Shift> {
+  async archiveShift(id: string, organizationId: string, actorUserId: string | undefined): Promise<Shift> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.getOwnedShift(id, organizationId);
     return this.prisma.shift.update({
       where: { id },
@@ -89,7 +99,8 @@ export class ShiftsService {
     });
   }
 
-  async restoreShift(id: string, organizationId: string): Promise<Shift> {
+  async restoreShift(id: string, organizationId: string, actorUserId: string | undefined): Promise<Shift> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.getOwnedShift(id, organizationId);
     return this.prisma.shift.update({
       where: { id },

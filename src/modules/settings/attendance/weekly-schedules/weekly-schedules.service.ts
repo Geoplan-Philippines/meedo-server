@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../../core/database/prisma.service';
+import { resolveAdminActor } from '../../../../common/utils/org-admin';
+import { ATTENDANCE_SETTINGS_ADMIN_MESSAGE } from '../shared/attendance-settings.util';
 import { PaginatedResponse } from '../../../../common/responses/paginated-api.response';
 import { containsInsensitive, pageArgs, toPage } from '../../../../common/utils/pagination.util';
 import { GetWeeklySchedulesQueryDTO } from './dto/get-weekly-schedules-query.dto';
@@ -59,7 +61,9 @@ export class WeeklySchedulesService {
   async createSchedule(
     data: CreateWeeklyScheduleDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<WeeklyScheduleWithDays> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     const name = data.name.trim();
     await this.assertNameAvailable(organizationId, name);
     if (data.days) {
@@ -90,7 +94,9 @@ export class WeeklySchedulesService {
     id: string,
     data: UpdateWeeklyScheduleDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<WeeklyScheduleWithDays> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertOwned(id, organizationId);
 
     const name = data.name?.trim();
@@ -113,7 +119,9 @@ export class WeeklySchedulesService {
     id: string,
     data: SetScheduleDaysDTO,
     organizationId: string,
+    actorUserId: string | undefined,
   ): Promise<WeeklyScheduleWithDays> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertOwned(id, organizationId);
     await this.validateDays(organizationId, data.days);
 
@@ -129,7 +137,8 @@ export class WeeklySchedulesService {
   }
 
   /** Promote a schedule to the org default, demoting any current default. */
-  async setDefault(id: string, organizationId: string): Promise<WeeklyScheduleWithDays> {
+  async setDefault(id: string, organizationId: string, actorUserId: string | undefined): Promise<WeeklyScheduleWithDays> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertOwned(id, organizationId);
 
     return this.prisma.$transaction(async (tx) => {
@@ -146,7 +155,8 @@ export class WeeklySchedulesService {
   }
 
   /** Delete a schedule only when nothing references it (its days cascade away). */
-  async deleteSchedule(id: string, organizationId: string): Promise<{ id: string }> {
+  async deleteSchedule(id: string, organizationId: string, actorUserId: string | undefined): Promise<{ id: string }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertOwned(id, organizationId);
 
     const [teamCount, employeeCount] = await Promise.all([

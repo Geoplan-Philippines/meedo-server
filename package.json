@@ -18,7 +18,9 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:integration": "bun test ./test/integration",
     "seed": "prisma db seed",
+    "platform:bootstrap": "bun --no-env-file scripts/create-platform-admin.ts",
     "timesheet:import-v2": "ts-node scripts/import-v2-timesheet-csv.ts"
   },
   "dependencies": {

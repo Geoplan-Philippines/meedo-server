@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { DayOfWeek } from '@prisma/client';
 
+/** 403 message for attendance settings writes by a plain member. */
+export const ATTENDANCE_SETTINGS_ADMIN_MESSAGE = 'Only organization owners and admins can change attendance settings.';
+
 /** Wall-clock "HH:mm" in 24-hour form, 00:00–23:59. */
 export const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Put, Query } from '@nestjs/common
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 
 import { CurrentOrganizationId } from '../../../../common/decorators/current-organization-id.decorator';
+import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import { ListQueryDTO } from '../../../../common/dto/list-query.dto';
 import { AssignScheduleDTO } from './dto/assign-schedule.dto';
 import { ScheduleResolverService } from './resolver/schedule-resolver.service';
@@ -38,14 +39,19 @@ export class ScheduleAssignmentsController {
     @Param('teamId') teamId: string,
     @Body() body: AssignScheduleDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.assignmentsService.assignTeam(organizationId, teamId, body.weeklyScheduleId);
+    return this.assignmentsService.assignTeam(organizationId, teamId, body.weeklyScheduleId, actorUserId);
   }
 
   @AllowAnonymous()
   @Delete('teams/:teamId')
-  clearTeam(@Param('teamId') teamId: string, @CurrentOrganizationId() organizationId: string) {
-    return this.assignmentsService.clearTeam(organizationId, teamId);
+  clearTeam(
+    @Param('teamId') teamId: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.assignmentsService.clearTeam(organizationId, teamId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -54,14 +60,19 @@ export class ScheduleAssignmentsController {
     @Param('userId') userId: string,
     @Body() body: AssignScheduleDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.assignmentsService.assignEmployee(organizationId, userId, body.weeklyScheduleId);
+    return this.assignmentsService.assignEmployee(organizationId, userId, body.weeklyScheduleId, actorUserId);
   }
 
   @AllowAnonymous()
   @Delete('employees/:userId')
-  clearEmployee(@Param('userId') userId: string, @CurrentOrganizationId() organizationId: string) {
-    return this.assignmentsService.clearEmployee(organizationId, userId);
+  clearEmployee(
+    @Param('userId') userId: string,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.assignmentsService.clearEmployee(organizationId, userId, actorUserId);
   }
 
   /** Preview the schedule/shift/mode that currently applies to an employee on a date. */

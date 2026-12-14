@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../../core/database/prisma.service';
+import { resolveAdminActor } from '../../../../common/utils/org-admin';
+import { ATTENDANCE_SETTINGS_ADMIN_MESSAGE } from '../shared/attendance-settings.util';
 import { ListQueryDTO } from '../../../../common/dto/list-query.dto';
 import { containsInsensitive, pageArgs, termSearchWhere, toPage } from '../../../../common/utils/pagination.util';
 
@@ -118,7 +120,8 @@ export class ScheduleAssignmentsService {
     return { ...page, meta: { ...page.meta, assignedCount } };
   }
 
-  async assignTeam(organizationId: string, teamId: string, weeklyScheduleId: string) {
+  async assignTeam(organizationId: string, teamId: string, weeklyScheduleId: string, actorUserId: string | undefined) {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertTeamInOrg(organizationId, teamId);
     await this.assertScheduleInOrg(organizationId, weeklyScheduleId);
 
@@ -133,12 +136,14 @@ export class ScheduleAssignmentsService {
     });
   }
 
-  async clearTeam(organizationId: string, teamId: string): Promise<{ teamId: string }> {
+  async clearTeam(organizationId: string, teamId: string, actorUserId: string | undefined): Promise<{ teamId: string }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.prisma.teamScheduleAssignment.deleteMany({ where: { organizationId, teamId } });
     return { teamId };
   }
 
-  async assignEmployee(organizationId: string, userId: string, weeklyScheduleId: string) {
+  async assignEmployee(organizationId: string, userId: string, weeklyScheduleId: string, actorUserId: string | undefined) {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.assertMemberInOrg(organizationId, userId);
     await this.assertScheduleInOrg(organizationId, weeklyScheduleId);
 
@@ -153,7 +158,8 @@ export class ScheduleAssignmentsService {
     });
   }
 
-  async clearEmployee(organizationId: string, userId: string): Promise<{ userId: string }> {
+  async clearEmployee(organizationId: string, userId: string, actorUserId: string | undefined): Promise<{ userId: string }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, ATTENDANCE_SETTINGS_ADMIN_MESSAGE);
     await this.prisma.employeeScheduleAssignment.deleteMany({ where: { organizationId, userId } });
     return { userId };
   }

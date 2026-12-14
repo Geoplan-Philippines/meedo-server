@@ -11,6 +11,8 @@ import { AttendanceBoardService } from './board/attendance-board.service';
 import { AttendanceDaysService } from './days/attendance-days.service';
 import { AttendanceCorrectionsController } from './corrections/attendance-corrections.controller';
 import { AttendanceCorrectionsService } from './corrections/attendance-corrections.service';
+import { BIOMETRIC_INGEST_KEY, BiometricKeyGuard } from './biometrics/biometric-key.guard';
+import { env } from '../../core/config/env.config';
 
 @Module({
   imports: [ScheduleAssignmentsModule],
@@ -24,6 +26,8 @@ import { AttendanceCorrectionsService } from './corrections/attendance-correctio
     AttendanceBoardService,
     AttendanceDaysService,
     AttendanceCorrectionsService,
+    BiometricKeyGuard,
+    { provide: BIOMETRIC_INGEST_KEY, useValue: env.BIOMETRIC_INGEST_KEY },
   ],
   exports: [AttendanceService, AttendanceDaysService],
 })

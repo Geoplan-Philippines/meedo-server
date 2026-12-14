@@ -41,8 +41,9 @@ export class TeamsController {
     @Param('teamId') teamId: string,
     @Body() body: AddTeamMemberDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.teamsService.addTeamMember(teamId, body.userId, organizationId);
+    return this.teamsService.addTeamMember(teamId, body.userId, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -51,7 +52,8 @@ export class TeamsController {
     @Param('teamId') teamId: string,
     @Param('userId') userId: string,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.teamsService.removeTeamMember(teamId, userId, organizationId);
+    return this.teamsService.removeTeamMember(teamId, userId, organizationId, actorUserId);
   }
 }

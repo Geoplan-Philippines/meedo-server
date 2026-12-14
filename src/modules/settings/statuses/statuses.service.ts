@@ -3,6 +3,7 @@ import { Prisma, TicketStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../core/database/prisma.service';
 import { LEGACY_STATUS_NAME_MAP, SYSTEM_STATUSES } from '../../../common/constants/statuses.constants';
+import { resolveAdminActor } from '../../../common/utils/org-admin';
 import { PaginatedResponse } from '../../../common/responses/paginated-api.response';
 import {
   containsInsensitive,
@@ -17,6 +18,7 @@ import { UpdateStatusDTO } from './dto/update-status.dto';
 
 /** Sort rank for custom statuses and unknown system names: after every canonical status. */
 const UNRANKED = 2147483647;
+const STATUS_ADMIN_MESSAGE = 'Only organization owners and admins can manage ticket statuses.';
 
 
 @Injectable()
@@ -71,7 +73,8 @@ export class StatusesService {
     return rows.map((row) => row.id);
   }
 
-  async createStatus(data: CreateStatusDTO, organizationId: string): Promise<TicketStatus> {
+  async createStatus(data: CreateStatusDTO, organizationId: string, actorUserId: string | undefined): Promise<TicketStatus> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     return this.prisma.ticketStatus.create({
       data: {
         name: data.name,
@@ -85,7 +88,13 @@ export class StatusesService {
     });
   }
 
-  async updateStatus(id: string, data: UpdateStatusDTO, organizationId: string): Promise<TicketStatus> {
+  async updateStatus(
+    id: string,
+    data: UpdateStatusDTO,
+    organizationId: string,
+    actorUserId: string | undefined,
+  ): Promise<TicketStatus> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     await this.assertNotSystem(id, organizationId);
     return this.prisma.ticketStatus.update({
       where: { id, organizationId },
@@ -93,7 +102,8 @@ export class StatusesService {
     });
   }
 
-  async archiveStatus(id: string, organizationId: string): Promise<TicketStatus> {
+  async archiveStatus(id: string, organizationId: string, actorUserId: string | undefined): Promise<TicketStatus> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     await this.assertNotSystem(id, organizationId);
     return this.prisma.ticketStatus.update({
       where: { id, organizationId },
@@ -101,7 +111,8 @@ export class StatusesService {
     });
   }
 
-  async restoreStatus(id: string, organizationId: string): Promise<TicketStatus> {
+  async restoreStatus(id: string, organizationId: string, actorUserId: string | undefined): Promise<TicketStatus> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     await this.assertNotSystem(id, organizationId);
     return this.prisma.ticketStatus.update({
       where: { id, organizationId },

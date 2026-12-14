@@ -15,6 +15,7 @@ import { ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 
 import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SlaPoliciesService } from './sla-policies.service';
 import { CreateSlaPolicyDTO } from './dto/create-sla-policy.dto';
 import { UpdateSlaPolicyDTO } from './dto/update-sla-policy.dto';
@@ -58,8 +59,9 @@ export class SlaPoliciesController {
   async createSlaPolicy(
     @Body() body: CreateSlaPolicyDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.slaPoliciesService.createSlaPolicy(body, organizationId);
+    return this.slaPoliciesService.createSlaPolicy(body, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -71,8 +73,9 @@ export class SlaPoliciesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateSlaPolicyDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.slaPoliciesService.updateSlaPolicy(id, body, organizationId);
+    return this.slaPoliciesService.updateSlaPolicy(id, body, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -84,8 +87,9 @@ export class SlaPoliciesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateDocumentDTO,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.slaPoliciesService.updateSlaPolicyDocument(id, organizationId, body.documentUrl);
+    return this.slaPoliciesService.updateSlaPolicyDocument(id, organizationId, body.documentUrl, actorUserId);
   }
 
   @AllowAnonymous()
@@ -97,8 +101,9 @@ export class SlaPoliciesController {
   async removeDocument(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.slaPoliciesService.removeSlaPolicyDocument(id, organizationId);
+    return this.slaPoliciesService.removeSlaPolicyDocument(id, organizationId, actorUserId);
   }
 
   @AllowAnonymous()
@@ -110,7 +115,8 @@ export class SlaPoliciesController {
   async deleteSlaPolicy(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
   ) {
-    return this.slaPoliciesService.deleteSlaPolicy(id, organizationId);
+    return this.slaPoliciesService.deleteSlaPolicy(id, organizationId, actorUserId);
   }
 }

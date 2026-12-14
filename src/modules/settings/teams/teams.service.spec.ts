@@ -20,12 +20,15 @@ const mockMember = {
   user: { id: 'user-1', name: 'Ada', email: 'ada@geo.dev', image: null },
 };
 
+const ADMIN_USER_ID = 'admin-user';
+
 const mockPrismaService = {
   team: {
     findFirst: jest.fn(),
   },
   member: {
     findFirst: jest.fn(),
+    findUnique: jest.fn(),
   },
   teamMember: {
     findMany: jest.fn(),
@@ -47,6 +50,8 @@ describe('TeamsService', () => {
 
     service = module.get<TeamsService>(TeamsService);
     jest.resetAllMocks();
+    // Every write checks the caller's role first; these tests act as an organization admin.
+    mockPrismaService.member.findUnique.mockResolvedValue({ id: 'admin-member', role: 'admin' });
   });
 
   describe('listTeamMembers', () => {
@@ -99,7 +104,7 @@ describe('TeamsService', () => {
     it('rejects a team outside the organization before touching membership', async () => {
       mockPrismaService.team.findFirst.mockResolvedValue(null);
 
-      await expect(service.addTeamMember('team-1', 'user-1', 'org-geo')).rejects.toThrow(
+      await expect(service.addTeamMember('team-1', 'user-1', 'org-geo', ADMIN_USER_ID)).rejects.toThrow(
         NotFoundException,
       );
       expect(mockPrismaService.member.findFirst).not.toHaveBeenCalled();
@@ -110,7 +115,7 @@ describe('TeamsService', () => {
       mockPrismaService.team.findFirst.mockResolvedValue({ id: 'team-1' });
       mockPrismaService.member.findFirst.mockResolvedValue(null);
 
-      await expect(service.addTeamMember('team-1', 'user-1', 'org-geo')).rejects.toThrow(
+      await expect(service.addTeamMember('team-1', 'user-1', 'org-geo', ADMIN_USER_ID)).rejects.toThrow(
         BadRequestException,
       );
       expect(mockPrismaService.member.findFirst).toHaveBeenCalledWith({
@@ -125,7 +130,7 @@ describe('TeamsService', () => {
       mockPrismaService.member.findFirst.mockResolvedValue({ id: 'member-1' });
       mockPrismaService.teamMember.upsert.mockResolvedValue(mockMember);
 
-      const result = await service.addTeamMember('team-1', 'user-1', 'org-geo');
+      const result = await service.addTeamMember('team-1', 'user-1', 'org-geo', ADMIN_USER_ID);
 
       // update:{} makes re-adding an existing member a no-op — never a duplicate.
       expect(mockPrismaService.teamMember.upsert).toHaveBeenCalledWith({
@@ -142,7 +147,7 @@ describe('TeamsService', () => {
     it('rejects a team outside the organization before deleting', async () => {
       mockPrismaService.team.findFirst.mockResolvedValue(null);
 
-      await expect(service.removeTeamMember('team-1', 'user-1', 'org-geo')).rejects.toThrow(
+      await expect(service.removeTeamMember('team-1', 'user-1', 'org-geo', ADMIN_USER_ID)).rejects.toThrow(
         NotFoundException,
       );
       expect(mockPrismaService.teamMember.deleteMany).not.toHaveBeenCalled();
@@ -152,7 +157,7 @@ describe('TeamsService', () => {
       mockPrismaService.team.findFirst.mockResolvedValue({ id: 'team-1' });
       mockPrismaService.teamMember.deleteMany.mockResolvedValue({ count: 1 });
 
-      const result = await service.removeTeamMember('team-1', 'user-1', 'org-geo');
+      const result = await service.removeTeamMember('team-1', 'user-1', 'org-geo', ADMIN_USER_ID);
 
       expect(mockPrismaService.teamMember.deleteMany).toHaveBeenCalledWith({
         where: { teamId: 'team-1', userId: 'user-1' },
@@ -164,7 +169,7 @@ describe('TeamsService', () => {
       mockPrismaService.team.findFirst.mockResolvedValue({ id: 'team-1' });
       mockPrismaService.teamMember.deleteMany.mockResolvedValue({ count: 0 });
 
-      const result = await service.removeTeamMember('team-1', 'user-1', 'org-geo');
+      const result = await service.removeTeamMember('team-1', 'user-1', 'org-geo', ADMIN_USER_ID);
 
       expect(result).toEqual({ teamId: 'team-1', userId: 'user-1' });
     });

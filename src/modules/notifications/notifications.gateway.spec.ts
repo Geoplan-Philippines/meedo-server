@@ -4,6 +4,7 @@ jest.mock('better-auth/node', () => ({ fromNodeHeaders: (headers: Record<string,
 import { Namespace } from 'socket.io';
 import { auth } from '../../core/auth/auth';
 import { env } from '../../core/config/env.config';
+import { OrganizationStatusService } from '../../core/organization-status/organization-status.service';
 import { NotificationEvents, notificationRoom } from './notification-events';
 import { NotificationsGateway, NotificationSocket } from './notifications.gateway';
 import { NotificationsService } from './notifications.service';
@@ -11,8 +12,11 @@ import { NotificationsService } from './notifications.service';
 describe('NotificationsGateway authentication and private user rooms', () => {
   const sessions = jest.mocked(auth.api.getSession);
   const exampleUser = (id: string) => ({ id, name: 'Example User', email: `${id}@example.test`, emailVerified: true, image: null, createdAt: new Date(), updatedAt: new Date() });
-  const exampleSession = (id: string) => ({ user: exampleUser(id), session: { id: `session-${id}`, userId: id, token: `token-${id}`, createdAt: new Date(), updatedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) } });
+  const exampleSession = (id: string, activeOrganizationId?: string) => ({ user: exampleUser(id), session: { id: `session-${id}`, userId: id, token: `token-${id}`, activeOrganizationId, createdAt: new Date(), updatedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) } });
   const service = { unreadCount: jest.fn().mockResolvedValue(1) };
+  const organizationStatus = { isSuspended: jest.fn() };
+  let middleware: (client: unknown, next: (error?: Error) => void) => void;
+  const flushPromises = () => new Promise<void>((resolve) => setImmediate(resolve));
   let events: NotificationEvents; let gateway: NotificationsGateway;
   const sockets = new Map<string, { emit: jest.Mock; room?: string }>();
   const socket = (id: string, origin = env.CORS_ALLOWED_ORIGINS[0]) => {
@@ -21,8 +25,9 @@ describe('NotificationsGateway authentication and private user rooms', () => {
   };
   beforeEach(() => {
     sessions.mockReset(); sockets.clear(); events = new NotificationEvents();
-    gateway = new NotificationsGateway(service as unknown as NotificationsService, events);
-    gateway.afterInit({ use: jest.fn(), to: (room: string) => ({ emit: (event: string, payload: unknown) => { for (const client of sockets.values()) if (client.room === room) client.emit(event, payload); } }) } as unknown as Parameters<NotificationsGateway['afterInit']>[0]);
+    organizationStatus.isSuspended.mockReset().mockImplementation((id: string) => Promise.resolve(id === 'suspended-org'));
+    gateway = new NotificationsGateway(service as unknown as NotificationsService, events, organizationStatus as unknown as OrganizationStatusService);
+    gateway.afterInit({ use: jest.fn((fn: typeof middleware) => { middleware = fn; }), to: (room: string) => ({ emit: (event: string, payload: unknown) => { for (const client of sockets.values()) if (client.room === room) client.emit(event, payload); } }) } as unknown as Parameters<NotificationsGateway['afterInit']>[0]);
   });
   it('rejects unauthenticated connections and disallowed origins', async () => {
     sessions.mockResolvedValue(null);
@@ -43,6 +48,26 @@ describe('NotificationsGateway authentication and private user rooms', () => {
     }
     for (const event of ['notification:new', 'notification:read', 'notification:unread-count']) events.emit('example-a', event, { id: 'example-notification', count: 0 });
     expect(a1.emit).toHaveBeenCalledTimes(3); expect(a2.emit).toHaveBeenCalledTimes(3); expect(b.emit).not.toHaveBeenCalled();
+  });
+  it('refuses a connection whose active organization is suspended, with the reason', async () => {
+    sessions.mockResolvedValue(exampleSession('example-a', 'suspended-org'));
+    await expect(gateway.authenticate(socket('a') as unknown as NotificationSocket)).rejects.toThrow('This organization is suspended');
+    const next = jest.fn(); middleware(socket('a'), next); await flushPromises();
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'This organization is suspended' }));
+    sessions.mockResolvedValue(null); const unauthenticated = jest.fn(); middleware(socket('none'), unauthenticated); await flushPromises();
+    expect(unauthenticated).toHaveBeenCalledWith(expect.objectContaining({ message: 'Unauthorized' }));
+  });
+  it('accepts a connection for an active organization and remembers it', async () => {
+    sessions.mockResolvedValue(exampleSession('example-a', 'active-org')); const client = socket('a');
+    await gateway.authenticate(client as unknown as NotificationSocket);
+    expect(client.data).toEqual({ userId: 'example-a', organizationId: 'active-org' });
+    expect(organizationStatus.isSuspended).toHaveBeenCalledWith('active-org');
+  });
+  it('disconnects only the sockets of a suspended organization', () => {
+    const inOrg = { data: { organizationId: 'org-1' }, disconnect: jest.fn() }, other = { data: { organizationId: 'org-2' }, disconnect: jest.fn() };
+    events.server = { sockets: new Map([['s1', inOrg], ['s2', other]]) } as unknown as Namespace;
+    events.disconnectOrganization('org-1');
+    expect(inOrg.disconnect).toHaveBeenCalledWith(true); expect(other.disconnect).not.toHaveBeenCalled();
   });
   it('contains socket delivery failures at the broker boundary', () => {
     events.server = { to: () => { throw new Error('Invented emit failure'); } } as unknown as Namespace;

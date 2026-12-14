@@ -5,6 +5,10 @@ model Organization {
   prefix                        String?                   @unique
   logo                          String?
   metadata                      String?
+  // Set by platform admins. A suspended organization's org-scoped API requests return 403.
+  status                        OrganizationStatus        @default(ACTIVE)
+  suspendedAt                   DateTime?                 @map("suspended_at")
+  suspendedReason               String?                   @map("suspended_reason")
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
@@ -44,8 +48,14 @@ model Organization {
   deployments                   Deployment[]
   deploymentMembers             DeploymentMember[]
   attendanceCorrections         AttendanceCorrection[]
+  platformAuditLogs             PlatformAuditLog[]
 
   @@map("organizations")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
 }
 
 model Team {

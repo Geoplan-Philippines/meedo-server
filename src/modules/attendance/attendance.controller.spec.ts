@@ -7,6 +7,7 @@ import { AttendanceService } from './attendance.service';
 import { BiometricSyncService } from './biometrics/biometric-sync.service';
 import { AttendanceUpdatesGuard } from './attendance-updates.guard';
 import { AttendanceUpdatesService } from './attendance-updates.service';
+import { BIOMETRIC_INGEST_KEY } from './biometrics/biometric-key.guard';
 
 jest.mock('@thallesp/nestjs-better-auth', () => ({
   ...jest.requireActual<Record<string, unknown>>('@thallesp/nestjs-better-auth'),
@@ -31,6 +32,7 @@ describe('AttendanceController', () => {
         { provide: AttendanceService, useValue: mockAttendanceService },
         { provide: BiometricSyncService, useValue: {} },
         { provide: AttendanceUpdatesService, useValue: { stream: jest.fn() } },
+        { provide: BIOMETRIC_INGEST_KEY, useValue: 'unused-in-this-spec' },
       ],
     }).overrideGuard(AttendanceUpdatesGuard).useValue({ canActivate: () => true }).compile();
 
