@@ -15,6 +15,13 @@ const schema = z.object({
     .default('http://localhost:4200')
     .transform((s) => s.split(',').map((o) => o.trim()).filter(Boolean)),
 
+  // Number of reverse-proxy hops in front of the API (e.g. 2 for Cloudflare -> reverse proxy -> API).
+  // When unset, main.ts defaults to 2 in production and 0 otherwise.
+  TRUST_PROXY_HOPS: z.preprocess(
+    (v) => (v === undefined || v === '' ? undefined : v),
+    z.coerce.number().int().min(0).optional(),
+  ),
+
   PUBLIC_SUBMIT_DAILY_CAP: z.coerce.number().int().positive().default(1000),
 
   FACE_RECOGNITION_API_URL: z.string().default('http://localhost:5000'),

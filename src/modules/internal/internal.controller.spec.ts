@@ -144,6 +144,20 @@ describe('Internal platform API', () => {
     });
   });
 
+  it('prefers CF-Connecting-IP over X-Forwarded-For for the audit trail', async () => {
+    await request(app.getHttpServer())
+      .post(`/internal/organizations/${ORG_ID}/suspend`)
+      .set('cf-connecting-ip', '198.51.100.42')
+      .set('x-forwarded-for', '203.0.113.7, 10.0.0.1')
+      .set('test-user', 'platform-admin')
+      .send({ reason: 'Contract paused' });
+
+    expect(internalService.suspendOrganization).toHaveBeenCalledWith(ORG_ID, 'Contract paused', {
+      userId: 'platform-admin',
+      ipAddress: '198.51.100.42',
+    });
+  });
+
   it('lowercases emails and trims names before the service sees them', async () => {
     await send(
       app,

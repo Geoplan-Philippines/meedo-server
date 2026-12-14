@@ -4,6 +4,10 @@ on:
   push:
     branches: ["main", "staging"]
 
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -43,6 +47,7 @@ jobs:
           username: ${{ secrets.VPS_USERNAME }}
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
+            set -eu
             cd /home/${{ secrets.VPS_USERNAME }}/${{ env.DEPLOY_PATH }}
             echo "[MESSAGE] Preparing image for ${{ env.TAG }}...."
 
@@ -91,9 +96,26 @@ jobs:
             echo "[MESSAGE] Deploying service..."
             docker compose up -d --force-recreate api
 
+            CHECK_STATUS=0
+            # Production only: wait for migrations + NestJS boot and verify /api/v1/health.
+            if [ "${{ env.TAG }}" = "prod" ]; then
+            bash <<'CHECK_PROD_HEALTH' || CHECK_STATUS=1
+            set -uo pipefail
+            # 127.0.0.1, not localhost: on Alpine localhost is ::1 and the API listens on IPv4.
+            health() { docker compose exec -T api sh -c 'wget -qO- "http://127.0.0.1:${PORT:-8000}/api/v1/health"' >/dev/null 2>&1; }
+            for i in $(seq 1 40); do health && break; sleep 3; done
+            if health; then
+              echo "[MESSAGE] Production API health check passed"
+              exit 0
+            fi
+            echo "[ERROR] Production API health check failed"
+            docker compose logs --tail=50 api || true
+            exit 1
+            CHECK_PROD_HEALTH
+            fi
+
             # Staging only: the API must start and its DB host must resolve to the staging DB container only.
             # If the step above changed the env and this fails, the env is restored and the deploy fails.
-            CHECK_STATUS=0
             if [ "${{ env.TAG }}" = "stg" ]; then
             bash <<'CHECK_DB_HOST' || CHECK_STATUS=1
             set -uo pipefail
@@ -122,5 +144,5 @@ jobs:
             echo "[MESSAGE] Cleaning up old images..."
             docker image prune -f
 
-            if [ "$CHECK_STATUS" != 0 ]; then echo "[ERROR] Deployment failed the database host check"; exit 1; fi
+            if [ "$CHECK_STATUS" != 0 ]; then echo "[ERROR] Deployment verification failed"; exit 1; fi
             echo "[MESSAGE] Deployment completed!"
