@@ -12,6 +12,7 @@ describe('NotificationsService recipient isolation and best-effort delivery', ()
     member: { findUnique: jest.fn() },
     notification: { create: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn(), updateMany: jest.fn() },
     tickets: { findFirst: jest.fn() }, ticketActivity: { findFirst: jest.fn() },
+    user: { findUnique: jest.fn() },
   };
   const events = { emit: jest.fn() };
   let service: NotificationsService;
@@ -74,5 +75,49 @@ describe('NotificationsService recipient isolation and best-effort delivery', ()
     await service.ticketEvent('example-ticket', input.organizationId, input.actorUserId, type, ['new-member']);
     const calls = prisma.notification.create.mock.calls as { data: { recipientUserId: string; type: string } }[][];
     expect(calls.map(call => call[0].data.recipientUserId).sort()).toEqual(type === NOTIFICATION_TYPES.ticketAssigned ? ['example-recipient'] : ['example-recipient', 'example-reporter']);
+  });
+  it('leaves excluded people (already told by a mention) out of the comment notice', async () => {
+    prisma.tickets.findFirst.mockResolvedValue({ id: 'example-ticket', title: 'Example ticket', createdById: 'example-reporter', assignees: [{ memberId: 'm', member: { userId: 'example-recipient' } }] });
+    await service.ticketEvent('example-ticket', input.organizationId, input.actorUserId, NOTIFICATION_TYPES.ticketComment, undefined, ['example-recipient']);
+    const calls = prisma.notification.create.mock.calls as { data: { recipientUserId: string } }[][];
+    expect(calls.map(call => call[0].data.recipientUserId)).toEqual(['example-reporter']);
+  });
+  describe('ticketMention', () => {
+    beforeEach(() => {
+      prisma.tickets.findFirst.mockResolvedValue({ title: 'Example ticket', ticketNumber: 123456 });
+      prisma.user.findUnique.mockResolvedValue({ name: 'Example Actor', email: 'actor@example.test' });
+    });
+    it('creates one ticket_mention notification per mentioned person and pushes it live', async () => {
+      await service.ticketMention('example-ticket', input.organizationId, input.actorUserId, ['example-recipient', 'example-other'], 'noiceee @Example Recipient can you check?');
+      const rows = (prisma.notification.create.mock.calls as { data: Record<string, string> }[][]).map(call => call[0].data);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toEqual({
+        organizationId: input.organizationId, recipientUserId: 'example-recipient', actorUserId: input.actorUserId,
+        type: 'ticket_mention', title: 'Example Actor mentioned you on #123456',
+        body: 'Example ticket: noiceee @Example Recipient can you check?',
+        link: '/tickets/example-ticket', entityType: 'ticket', entityId: 'example-ticket',
+      });
+      expect(events.emit).toHaveBeenCalledWith('example-recipient', 'notification:new', row);
+    });
+    it('sends nothing for a self-mention', async () => {
+      await service.ticketMention('example-ticket', input.organizationId, input.actorUserId, [input.actorUserId], 'note to self');
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+    it('skips recipients who are no longer in the organization', async () => {
+      prisma.member.findUnique.mockResolvedValue(null);
+      await service.ticketMention('example-ticket', input.organizationId, input.actorUserId, ['example-recipient'], 'hi');
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+    });
+    it('keeps the inbox text bounded', async () => {
+      await service.ticketMention('example-ticket', input.organizationId, input.actorUserId, ['example-recipient'], 'x'.repeat(1000));
+      const data = (prisma.notification.create.mock.calls as { data: { body: string } }[][])[0][0].data;
+      expect(data.body.length).toBeLessThanOrEqual(280);
+      expect(data.body.endsWith('…')).toBe(true);
+    });
+    it('never throws, even when the lookup fails', async () => {
+      prisma.tickets.findFirst.mockRejectedValue(new Error('Invented database failure'));
+      await expect(service.ticketMention('example-ticket', input.organizationId, input.actorUserId, ['example-recipient'], 'hi')).resolves.toBeUndefined();
+    });
   });
 });

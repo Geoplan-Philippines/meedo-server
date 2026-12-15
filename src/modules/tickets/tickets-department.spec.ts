@@ -4,6 +4,7 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { TicketDepartmentAccessService } from './access/ticket-department-access.service';
 import { TicketActivityService } from './activity/ticket-activity.service';
 import { TicketCommentsService } from './comments/ticket-comments.service';
+import { TicketMentionsService } from './mentions/ticket-mentions.service';
 import { TicketsService } from './tickets.service';
 
 type Row = Record<string, unknown>;
@@ -108,6 +109,7 @@ describe('Ticket department access across service surfaces', () => {
         }),
         delete: jest.fn((args: Query) => { comments = comments.filter(c => !matches(c, args.where)); }),
       },
+      ticketCommentMention: { findMany: jest.fn(() => []), createMany: jest.fn(), deleteMany: jest.fn() },
       ticketActivity: {
         findMany: jest.fn((args: Query) => activities.filter(a => matches(a, args.where))),
         count: jest.fn((args: Query) => activities.filter(a => matches(a, args.where)).length),
@@ -143,7 +145,8 @@ describe('Ticket department access across service surfaces', () => {
     access = new TicketDepartmentAccessService(prisma);
     timeline = new TicketActivityService(prisma, access);
     service = new TicketsService(prisma, timeline, access, { ticketEvent: jest.fn() } as unknown as NotificationsService);
-    thread = new TicketCommentsService(prisma, timeline, access, { ticketEvent: jest.fn() } as unknown as NotificationsService);
+    thread = new TicketCommentsService(prisma, timeline, access, { ticketEvent: jest.fn() } as unknown as NotificationsService,
+      new TicketMentionsService(prisma, access));
   });
 
   const surfaces = ['list', 'stats', 'facets', 'detail', 'comments', 'activity', 'create', 'update', 'add-comment', 'edit-comment', 'delete-comment'] as const;

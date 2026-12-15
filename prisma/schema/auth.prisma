@@ -14,6 +14,7 @@ model User {
 
   accounts                      Account[]
   createdTickets                Tickets[]                 @relation("TicketCreator")
+  ticketCommentMentions         TicketCommentMention[]    @relation("TicketCommentMentions")
   projectMemberships            ProjectMember[]
   notifications                 Notification[]            @relation("NotificationRecipient")
   actedNotifications            Notification[]            @relation("NotificationActor")

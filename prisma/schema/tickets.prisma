@@ -2,6 +2,8 @@ model TicketCategory {
   id                            String                    @id @default(uuid())
   name                          String
   description                   String?
+  // Optional uppercase tag, without brackets, added to new ticket titles as "[PREFIX] ".
+  titlePrefix                   String?                   @map("title_prefix") @db.VarChar(10)
 
   organizationId                String                    @map("organization_id")
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -14,6 +16,7 @@ model TicketCategory {
   @@map("ticket_categories")
   @@index([organizationId])
   @@unique([organizationId, name])
+  @@unique([organizationId, titlePrefix])
 }
 
 enum TicketStatusCategory {
@@ -50,6 +53,8 @@ model Tickets {
   id                            String                    @id @default(uuid())
   ticketNumber                  Int                       @map("ticket_number")
   title                         String
+  // The category prefix the server last put on the title, so a later category change can take it off.
+  appliedTitlePrefix            String?                   @map("applied_title_prefix") @db.VarChar(10)
   description                   String?
   priority                      TicketPriority            @default(MEDIUM)
   isArchived                    Boolean                   @default(false) @map("is_archived")
@@ -181,7 +186,9 @@ model TicketComment {
   parent                        TicketComment?            @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
   replies                       TicketComment[]           @relation("CommentReplies")
 
+  // Mentions are stored in the body as "@[Name](userId)"; these rows record who was mentioned.
   body                          String
+  mentions                      TicketCommentMention[]
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
@@ -190,6 +197,24 @@ model TicketComment {
   @@index([authorMemberId])
   @@index([parentId])
   @@map("ticket_comments")
+}
+
+// A person mentioned in a comment. The user id is the source of truth; the body
+// keeps the name only as a fallback label, so renaming a user never breaks a mention.
+model TicketCommentMention {
+  id                            String                    @id @default(uuid())
+
+  commentId                     String                    @map("comment_id")
+  comment                       TicketComment             @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  userId                        String                    @map("user_id")
+  user                          User                      @relation("TicketCommentMentions", fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+
+  @@unique([commentId, userId])
+  @@index([userId])
+  @@map("ticket_comment_mentions")
 }
 
 model TicketActivity {

@@ -4,7 +4,7 @@ import { Prisma, TicketActivityType } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PaginatedResponse, buildPaginationMeta } from 'src/common/responses/paginated-api.response';
 import { PaginationQueryDTO } from 'src/common/dto/pagination-query.dto';
-import { ACTIVITY_INCLUDE, ActivityWithActor } from '../constants/ticket.constants';
+import { ACTIVITY_COMMENT_SELECT, ACTIVITY_INCLUDE, ActivityFeedItem, ActivityWithActor } from '../constants/ticket.constants';
 import { TicketDepartmentAccessService } from '../access/ticket-department-access.service';
 
 type ActivityClient = Pick<Prisma.TransactionClient, 'ticketActivity'>;
@@ -55,7 +55,7 @@ export class TicketActivityService {
     organizationId: string,
     query: PaginationQueryDTO,
     userId?: string,
-  ): Promise<PaginatedResponse<ActivityWithActor>> {
+  ): Promise<PaginatedResponse<ActivityFeedItem>> {
     const scope = await this.access.resolve(organizationId, userId);
     await this.access.assertTicket(scope, ticketId);
     const where = { ticketId, ticket: this.access.where(scope) };
@@ -72,7 +72,32 @@ export class TicketActivityService {
       this.prisma.ticketActivity.count({ where }),
     ]);
 
-    return { data: activities, meta: buildPaginationMeta(total, page, limit) };
+    return { data: await this.withComments(ticketId, activities), meta: buildPaginationMeta(total, page, limit) };
   }
 
+  /** Attaches each COMMENTED entry's comment (text and mentions), loaded in one query for the page. */
+  private async withComments(ticketId: string, activities: ActivityWithActor[]): Promise<ActivityFeedItem[]> {
+    const commentIds = [...new Set(activities.flatMap((activity) => {
+      const commentId = activity.type === TicketActivityType.COMMENTED ? commentIdOf(activity.meta) : null;
+      return commentId ? [commentId] : [];
+    }))];
+    if (!commentIds.length) return activities;
+
+    const comments = await this.prisma.ticketComment.findMany({
+      where: { id: { in: commentIds }, ticketId },
+      select: ACTIVITY_COMMENT_SELECT,
+    });
+    const byId = new Map(comments.map((comment) => [comment.id, comment]));
+    return activities.map((activity) => {
+      if (activity.type !== TicketActivityType.COMMENTED) return activity;
+      const commentId = commentIdOf(activity.meta);
+      return { ...activity, comment: (commentId && byId.get(commentId)) || null };
+    });
+  }
+}
+
+function commentIdOf(meta: Prisma.JsonValue): string | null {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  const commentId = meta['commentId'];
+  return typeof commentId === 'string' ? commentId : null;
 }

@@ -4,6 +4,7 @@ export const NOTIFICATION_TYPES = {
   ticketAssigned: 'ticket_assigned',
   ticketStatusChanged: 'ticket_status_changed',
   ticketComment: 'ticket_comment',
+  ticketMention: 'ticket_mention',
   projectArchived: 'project_archived',
   timesheetSubmitted: 'timesheet_submitted',
   timesheetApproved: 'timesheet_approved',

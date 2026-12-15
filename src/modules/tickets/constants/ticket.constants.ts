@@ -79,10 +79,17 @@ export function serializeTicketDetail(ticket: TicketWithDetailRelations): Ticket
   return { ...rest, relatedTickets: relatedTickets.map((relation) => relation.relatedTicket) };
 }
 
+/** People mentioned in a comment, with their current names (the body only keeps a fallback label). */
+export const COMMENT_MENTIONS_INCLUDE = {
+  select: { userId: true, user: { select: TICKET_USER_SELECT } },
+  orderBy: { createdAt: 'asc' },
+} satisfies Prisma.TicketComment$mentionsArgs;
+
 export const COMMENT_INCLUDE = {
   author: {
     include: { user: { select: TICKET_USER_SELECT } },
   },
+  mentions: COMMENT_MENTIONS_INCLUDE,
 } satisfies Prisma.TicketCommentInclude;
 
 export type CommentWithAuthor = Prisma.TicketCommentGetPayload<{ include: typeof COMMENT_INCLUDE }>;
@@ -92,8 +99,9 @@ export const COMMENT_THREAD_INCLUDE = {
   author: {
     include: { user: { select: TICKET_USER_SELECT } },
   },
+  mentions: COMMENT_MENTIONS_INCLUDE,
   replies: {
-    include: { author: { include: { user: { select: TICKET_USER_SELECT } } } },
+    include: { author: { include: { user: { select: TICKET_USER_SELECT } } }, mentions: COMMENT_MENTIONS_INCLUDE },
     orderBy: { createdAt: 'asc' },
   },
 } satisfies Prisma.TicketCommentInclude;
@@ -107,6 +115,18 @@ export const ACTIVITY_INCLUDE = {
 } satisfies Prisma.TicketActivityInclude;
 
 export type ActivityWithActor = Prisma.TicketActivityGetPayload<{ include: typeof ACTIVITY_INCLUDE }>;
+
+/** The comment a COMMENTED entry points at, so the feed can show its text and mentions. */
+export const ACTIVITY_COMMENT_SELECT = {
+  id: true,
+  body: true,
+  mentions: COMMENT_MENTIONS_INCLUDE,
+} satisfies Prisma.TicketCommentSelect;
+
+export type ActivityComment = Prisma.TicketCommentGetPayload<{ select: typeof ACTIVITY_COMMENT_SELECT }>;
+
+/** An activity entry; COMMENTED entries carry their comment, or null once it is gone. */
+export type ActivityFeedItem = ActivityWithActor & { comment?: ActivityComment | null };
 
 export const TICKET_SORTABLE_FIELDS = ['title', 'priority', 'dueDate', 'createdAt', 'ticketNumber', 'board'] as const;
 export type TicketSortField = (typeof TICKET_SORTABLE_FIELDS)[number];
