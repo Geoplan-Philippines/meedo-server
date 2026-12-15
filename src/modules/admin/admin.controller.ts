@@ -39,6 +39,13 @@ export class AdminController {
     return this.adminService.inviteMember(body, organizationId, inviterId);
   }
 
+  @Get('invitations/mine')
+  getMyInvitations(@Session() session: UserSession) {
+    const email = session.user?.email;
+    if (!email) throw new ForbiddenException('Sign in again. This session has no user.');
+    return this.adminService.getMyInvitations(email as string);
+  }
+
   @Get('invitations')
   @OrgRoles(['owner', 'admin'])
   listInvitations(@Session() session: UserSession) {

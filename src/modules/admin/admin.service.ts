@@ -99,6 +99,30 @@ export class AdminService {
     };
   }
 
+  async getMyInvitations(userEmail: string) {
+    const invitations = await prisma.invitation.findMany({
+      where: {
+        email: { equals: userEmail, mode: 'insensitive' },
+        status: 'pending',
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        role: true,
+        expiresAt: true,
+        organization: { select: { name: true } },
+      },
+    });
+
+    return invitations.map((inv) => ({
+      id: inv.id,
+      organizationName: inv.organization.name,
+      role: inv.role ?? 'member',
+      expiresAt: inv.expiresAt,
+    }));
+  }
+
   async listInvitations(organizationId: string) {
     return prisma.invitation.findMany({
       where: { organizationId, status: 'pending' },

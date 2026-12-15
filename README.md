@@ -196,6 +196,18 @@ answers 404. A suspended organization's members can still sign in, but every
 org-scoped request answers 403 `This organization is suspended` and the
 notifications websocket refuses them.
 
+## Auth and invitations
+
+Invitations are created by org admins (`POST /api/v1/admin/invite-member`) and emailed to the invitee.
+A signed-in user who has not yet accepted can retrieve their own pending invitations without selecting an organization first:
+
+| Method | Endpoint | Auth |
+| :--- | :--- | :--- |
+| GET | `/api/v1/admin/invitations/mine` | Signed in (no active organization required) |
+
+Response: `{ data: [ { id, organizationName, role, expiresAt } ] }` — empty array when none pending.
+The invite guard (`auth.hooks.ts → inviteGuardHook`) rejects new Google sign-ins whose email has no pending, unexpired invitation; existing users are unaffected.
+
 ## Tests
 
 ```bash

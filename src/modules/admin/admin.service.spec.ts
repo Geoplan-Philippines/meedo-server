@@ -360,6 +360,58 @@ describe('AdminService', () => {
     });
   });
 
+  describe('getMyInvitations', () => {
+    const userEmail = 'invited@example.com';
+
+    it('returns pending, unexpired invitations matched by email (case-insensitive)', async () => {
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      mockPrisma.invitation.findMany.mockResolvedValueOnce([
+        { id: 'invite-uuid-1', role: 'member', expiresAt, organization: { name: 'Geoplan' } },
+      ]);
+
+      const result = await service.getMyInvitations(userEmail);
+
+      expect(mockPrisma.invitation.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            email: { equals: userEmail, mode: 'insensitive' },
+            status: 'pending',
+            expiresAt: { gt: expect.any(Date) },
+          }),
+        }),
+      );
+      expect(result).toEqual([
+        { id: 'invite-uuid-1', organizationName: 'Geoplan', role: 'member', expiresAt },
+      ]);
+    });
+
+    it('returns empty array when no invitations match', async () => {
+      mockPrisma.invitation.findMany.mockResolvedValueOnce([]);
+      const result = await service.getMyInvitations(userEmail);
+      expect(result).toEqual([]);
+    });
+
+    it('does not scope query by organizationId (works with no active organization)', async () => {
+      mockPrisma.invitation.findMany.mockResolvedValueOnce([]);
+      await service.getMyInvitations(userEmail);
+      const callArgs = mockPrisma.invitation.findMany.mock.calls[0][0];
+      expect(callArgs.where).not.toHaveProperty('organizationId');
+    });
+
+    it('defaults role to "member" when invitation role is null', async () => {
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      mockPrisma.invitation.findMany.mockResolvedValueOnce([
+        { id: 'invite-uuid-2', role: null, expiresAt, organization: { name: 'Acme' } },
+      ]);
+
+      const result = await service.getMyInvitations(userEmail);
+      expect(result[0].role).toBe('member');
+    });
+
+    // Anonymous call rejection is enforced by the @Session() decorator on the controller
+    // before the service is ever reached; the service receives a typed email string.
+  });
+
   describe('cancelInvitation', () => {
     it('cancels a pending invitation', async () => {
       mockPrisma.invitation.findFirst.mockResolvedValue({ id: 'invite-uuid-1', status: 'pending' });
