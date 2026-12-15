@@ -3,7 +3,7 @@ import { AttendanceEventType, AttendanceSource } from '@prisma/client';
 import { AttendanceService } from './attendance.service';
 import { AttendanceUpdatesService } from './attendance-updates.service';
 import { AttendanceController } from './attendance.controller';
-import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { BiometricDirectoryService } from './biometrics/biometric-directory.service';
 import { AttendanceDaysService } from './days/attendance-days.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { ScheduleResolverService } from '../settings/attendance/assignments/resolver/schedule-resolver.service';
@@ -73,7 +73,7 @@ describe('attendance writer delivery', () => {
     expectDelivery('manual');
   });
   it.each(['single', 'batch'])('delivers %s device ingestion without a session', async (kind) => {
-    const controller = new AttendanceController(service, {} as BiometricSyncService, updates);
+    const controller = new AttendanceController(service, {} as BiometricDirectoryService, updates);
     const tap = { externalId: 'tap-a', biometricsId: 'device-a', timestamp: timestamp.toISOString() };
     if (kind === 'single') await controller.ingestBiometricEvent(tap);
     else await controller.ingestBiometricEvents({ events: [tap] });

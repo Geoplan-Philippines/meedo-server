@@ -8,13 +8,13 @@ export const OFFICE_LOCATION = {
   longitude: 121.013768,
 } as const;
 
-/** One raw door-access tap pulled from the biometric device. */
+/** One raw door-access tap pushed from the on-premise biometric agent. */
 export interface BiometricTap {
   /** Device-side employee number, matched against `User.biometricsId`. */
   biometricsId: string;
   /** UTC instant of the tap. */
   timestamp: Date;
-  /** Stable per-tap key used to dedupe overlapping poll windows. */
+  /** Stable per-tap key used to dedupe overlapping ingest retries. */
   externalId: string;
 }
 
@@ -38,24 +38,22 @@ export interface BiometricIngestResult {
   affected: AttendanceUpdateTarget[];
 }
 
-/** ISAPI access-control event-search endpoint (JSON). */
-export const ACS_EVENT_PATH = '/ISAPI/AccessControl/AcsEvent?format=json';
+export interface BiometricDirectoryUser {
+  employeeNo: string;
+  name: string;
+  userType: string;
+  enabled: boolean;
+}
 
-/** Page size when paging the device event log. */
-export const ACS_EVENT_PAGE_SIZE = 30;
+export interface BiometricDirectorySnapshot {
+  users: BiometricDirectoryUser[];
+  lastSyncedAt: string | null;
+}
 
-/** Safety cap on pages fetched per sync so a runaway log can't loop forever. */
-export const ACS_EVENT_MAX_PAGES = 100;
-
-/**
- * Overlap re-scanned on every poll. The window starts slightly before where the
- * last poll ended so events landing right on the boundary are never missed;
- * `externalId` dedupe makes the re-scan harmless.
- */
-export const SYNC_OVERLAP_MS = 2 * 60 * 1000;
-
-/**
- * Hard floor on how far back a single sync may look. Bounds the very first run
- * (and any run after long downtime) so it can't try to replay the whole log.
- */
-export const SYNC_MAX_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+export interface BiometricDirectorySyncResult {
+  total: number;
+  created: number;
+  updated: number;
+  removed: number;
+  syncedAt: string;
+}

@@ -2,8 +2,7 @@ import { AttendanceUpdatesGuard } from './attendance-updates.guard';
 import { Module } from '@nestjs/common';
 import { AttendanceService } from './attendance.service';
 import { AttendanceController } from './attendance.controller';
-import { HikvisionClient } from './biometrics/hikvision.client';
-import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { BiometricDirectoryService } from './biometrics/biometric-directory.service';
 import { AttendanceUpdatesService } from './attendance-updates.service';
 import { ScheduleAssignmentsModule } from '../settings/attendance/assignments/schedule-assignments.module';
 import { AttendanceBoardController } from './board/attendance-board.controller';
@@ -21,8 +20,7 @@ import { env } from '../../core/config/env.config';
     AttendanceService,
     AttendanceUpdatesService,
     AttendanceUpdatesGuard,
-    HikvisionClient,
-    BiometricSyncService,
+    BiometricDirectoryService,
     AttendanceBoardService,
     AttendanceDaysService,
     AttendanceCorrectionsService,

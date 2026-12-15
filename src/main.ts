@@ -3,6 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { VersioningType } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import compression from 'compression';
+import { json } from 'express';
 import helmet from 'helmet';
 
 import { AppModule } from './app.module';
@@ -30,6 +31,8 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   app.use(helmet());
+  // Allow full Hikvision user directory snapshots (up to 3,000 users) without raising the global JSON body limit.
+  app.use('/api/v1/attendance/biometrics/users', json({ limit: '1mb' }));
   // Gzip JSON responses (list pages, ticket detail). Small bodies are sent as is.
   app.use(compression({ threshold: COMPRESSION_THRESHOLD_BYTES }));
 

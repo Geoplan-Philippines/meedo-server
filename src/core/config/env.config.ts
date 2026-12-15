@@ -41,17 +41,11 @@ const schema = z.object({
   PRESET_NAME: z.string().min(1),
   CLOUDINARY_BASE_URL: z.string().min(1),
 
-  // Hikvision access-control device (biometric attendance sync). Optional so the
-  // app still boots where no device is configured; sync no-ops until all three
-  // are set.
-  HIKVISION_HOST: z.string().optional(),
-  HIKVISION_USERNAME: z.string().optional(),
-  HIKVISION_PASSWORD: z.string().optional(),
-
   // Shared secret the on-premise biometric agent sends as `x-biometric-key` to
-  // POST /attendance/event and /attendance/events/biometric/batch.
+  // GET /attendance/biometrics/ids, PUT /attendance/biometrics/users,
+  // POST /attendance/event, and POST /attendance/events/biometric/batch.
   // Optional so the app boots when biometric ingest is unused; when unset,
-  // ingest routes reject all requests (401).
+  // biometric agent routes reject all requests (401).
   BIOMETRIC_INGEST_KEY: z.preprocess(
     (v) => (v === undefined || v === '' ? undefined : v),
     z.string().min(32, 'BIOMETRIC_INGEST_KEY must be at least 32 characters.').optional(),

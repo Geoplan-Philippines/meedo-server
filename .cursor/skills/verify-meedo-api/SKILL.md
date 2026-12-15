@@ -25,7 +25,7 @@ Launch creates database `meedo_verify_<runId>`, applies every file in `prisma/mi
 
 Launch refuses to start unless `node_modules/resend` exists and the generated Prisma client exports `AuditLog`. The audit-log module and `src/core/mail/mail.service.ts` are loaded with the API. A client generated from a schema without `model AuditLog` cannot boot. Run `bun install` and `bunx prisma generate` after the schema contains that model.
 
-The API process is given its own `DATABASE_URL`, a verification-only `BETTER_AUTH_SECRET`, dummy Apptivo and Cloudinary values, and empty Hikvision, Google, and Resend settings. `FACE_RECOGNITION_API_URL` is `http://127.0.0.1:9`. Those overrides win over `.env`, so verification does not send invitation mail or enable Google sign-in.
+The API process is given its own `DATABASE_URL`, a verification-only `BETTER_AUTH_SECRET`, dummy Apptivo and Cloudinary values, and empty Google and Resend settings. `FACE_RECOGNITION_API_URL` is `http://127.0.0.1:9`. Those overrides win over `.env`, so verification does not send invitation mail or enable Google sign-in.
 
 Ready means the seed log contains `Seed complete:` with a date range, and `GET /api/v1/health` returns HTTP 200 with the database check `up`. A successful launch prints:
 
@@ -75,7 +75,6 @@ Do not call these routes. They leave the throwaway database or reach an external
 
 - `POST /api/v1/maintenance/projects/sync`
 - `POST /api/v1/maintenance/clients/sync`
-- `POST /api/v1/attendance/biometrics/sync`
 - `/api/v1/timekeeping/attendance/face/*`
 - ticket attachment upload
 

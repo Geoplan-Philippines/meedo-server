@@ -5,7 +5,7 @@ import { AttendanceController } from './attendance.controller';
 import { AttendanceService } from './attendance.service';
 import { AttendanceUpdatesGuard } from './attendance-updates.guard';
 import { AttendanceUpdatesService } from './attendance-updates.service';
-import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { BiometricDirectoryService } from './biometrics/biometric-directory.service';
 import { BIOMETRIC_INGEST_KEY } from './biometrics/biometric-key.guard';
 import { AttendanceDaysService } from './days/attendance-days.service';
 import { PrismaService } from '../../core/database/prisma.service';
@@ -27,7 +27,7 @@ describe('attendance SSE handshake', () => {
         { provide: PrismaService, useValue: { member } },
         { provide: ScheduleResolverService, useValue: {} },
         { provide: AttendanceUpdatesService, useValue: { stream } },
-        { provide: BiometricSyncService, useValue: {} },
+        { provide: BiometricDirectoryService, useValue: {} },
         { provide: AttendanceDaysService, useValue: {} },
         { provide: BIOMETRIC_INGEST_KEY, useValue: 'unused-in-this-spec' },
       ],

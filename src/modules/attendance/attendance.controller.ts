@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Req, UseGuards, Get, Header, MessageEvent, Param, ParseUUIDPipe, Post, Query, Sse } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Req, UseGuards, Get, Header, MessageEvent, Param, ParseUUIDPipe, Post, Put, Query, Sse } from '@nestjs/common';
 import { AllowAnonymous, OptionalAuth } from '@thallesp/nestjs-better-auth';
 import { Observable } from 'rxjs';
 import { AttendanceUpdatesGuard } from './attendance-updates.guard';
@@ -9,7 +9,7 @@ import { PaginatedResponse } from 'src/common/responses/paginated-api.response';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
 import { AttendanceService } from './attendance.service';
-import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { BiometricDirectoryService } from './biometrics/biometric-directory.service';
 import { CreateAttendanceEventDTO } from './dto/create-attendance-event.dto';
 import { GetActiveDeploymentsQueryDTO } from './dto/get-active-deployments-query.dto';
 import { GetAttendanceHistoryQueryDTO } from './dto/get-attendance-history-query.dto';
@@ -18,6 +18,7 @@ import {
   IngestBiometricEventDTO,
   IngestBiometricEventsDTO,
 } from './dto/ingest-biometric-event.dto';
+import { SyncBiometricUsersDTO } from './dto/sync-biometric-users.dto';
 import { AttendanceUpdatesService } from './attendance-updates.service';
 import {
   AttendanceEventRecord,
@@ -32,29 +33,33 @@ import { BiometricIngestResult } from './biometrics/biometrics.constants';
 export class AttendanceController {
   constructor(
     private readonly attendanceService: AttendanceService,
-    private readonly biometricSync: BiometricSyncService,
+    private readonly biometricDirectory: BiometricDirectoryService,
     private readonly attendanceUpdates: AttendanceUpdatesService,
   ) {}
 
-  /** Manager-only: pull the latest biometric taps now instead of waiting for the cron. */
-  @Post('biometrics/sync')
-  async syncBiometrics(
-    @CurrentOrganizationId() organizationId: string,
-    @CurrentUser('id') callerId: string,
-  ): Promise<{ ingested: number }> {
-    await this.attendanceService.assertOrgManager(callerId, organizationId);
-    const ingested = await this.biometricSync.sync();
-    return { ingested };
-  }
-
-  /** Manager-only: list people enrolled on the configured Hikvision device. */
+  /** Manager-only: list Hikvision device users last pushed by the on-premise sync agent. */
   @Get('biometrics/users')
   async getBiometricDeviceUsers(
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') callerId: string,
   ) {
     await this.attendanceService.assertOrgManager(callerId, organizationId);
-    return { users: await this.biometricSync.listDeviceUsers() };
+    return this.biometricDirectory.listDeviceUsers();
+  }
+
+  /** Machine-to-machine full snapshot receiver for Hikvision device users. Needs x-biometric-key. */
+  @AllowAnonymous()
+  @UseGuards(BiometricKeyGuard)
+  @Put('biometrics/users')
+  async syncBiometricDeviceUsers(@Body() body: SyncBiometricUsersDTO) {
+    return this.biometricDirectory.replaceDirectory(
+      body.users.map((user) => ({
+        employeeNo: user.employeeNo,
+        name: user.name ?? '',
+        userType: user.userType || 'normal',
+        enabled: user.enabled ?? true,
+      })),
+    );
   }
   
   @Post('events')
@@ -121,8 +126,9 @@ export class AttendanceController {
     return this.attendanceUpdates.stream(request.attendanceUpdateScope);
   }
 
-  /** Device identifiers currently mapped to users; consumed by the on-premise sync agent. */
+  /** Device identifiers currently mapped to users; consumed by the on-premise sync agent. Needs x-biometric-key. */
   @AllowAnonymous()
+  @UseGuards(BiometricKeyGuard)
   @Get('biometrics/ids')
   async getRegisteredBiometricIds(): Promise<{ biometricsIds: string[] }> {
     return { biometricsIds: await this.attendanceService.getRegisteredBiometricIds() };

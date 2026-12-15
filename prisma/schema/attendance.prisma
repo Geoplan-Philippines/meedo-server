@@ -330,6 +330,20 @@ model EmployeeScheduleAssignment {
   @@map("employee_schedule_assignments")
 }
 
+/// Cached snapshot of people enrolled on the on-premise Hikvision device,
+/// pushed by `hikvision-sync-agent` so the API never connects into the office LAN.
+model BiometricDeviceUser {
+  employeeNo                    String                    @id @map("employee_no")
+  name                          String                    @default("")
+  userType                      String                    @default("normal") @map("user_type")
+  enabled                       Boolean                   @default(true)
+  syncedAt                      DateTime                  @default(now()) @map("synced_at")
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@map("biometric_device_users")
+}
+
 enum FaceProfileStatus {
   PENDING
   ACTIVE

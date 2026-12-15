@@ -4,7 +4,7 @@ import { AttendanceEventType } from '@prisma/client';
 
 import { AttendanceController } from './attendance.controller';
 import { AttendanceService } from './attendance.service';
-import { BiometricSyncService } from './biometrics/biometric-sync.service';
+import { BiometricDirectoryService } from './biometrics/biometric-directory.service';
 import { AttendanceUpdatesGuard } from './attendance-updates.guard';
 import { AttendanceUpdatesService } from './attendance-updates.service';
 import { BIOMETRIC_INGEST_KEY } from './biometrics/biometric-key.guard';
@@ -30,7 +30,7 @@ describe('AttendanceController', () => {
       controllers: [AttendanceController],
       providers: [
         { provide: AttendanceService, useValue: mockAttendanceService },
-        { provide: BiometricSyncService, useValue: {} },
+        { provide: BiometricDirectoryService, useValue: {} },
         { provide: AttendanceUpdatesService, useValue: { stream: jest.fn() } },
         { provide: BIOMETRIC_INGEST_KEY, useValue: 'unused-in-this-spec' },
       ],
