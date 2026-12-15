@@ -5,7 +5,7 @@ import { Namespace } from 'socket.io';
 import { auth } from '../../core/auth/auth';
 import { env } from '../../core/config/env.config';
 import { OrganizationStatusService } from '../../core/organization-status/organization-status.service';
-import { NotificationEvents, notificationRoom } from './notification-events';
+import { NotificationEvents, notificationRoom, organizationRoom } from './notification-events';
 import { NotificationsGateway, NotificationSocket } from './notifications.gateway';
 import { NotificationsService } from './notifications.service';
 
@@ -18,16 +18,19 @@ describe('NotificationsGateway authentication and private user rooms', () => {
   let middleware: (client: unknown, next: (error?: Error) => void) => void;
   const flushPromises = () => new Promise<void>((resolve) => setImmediate(resolve));
   let events: NotificationEvents; let gateway: NotificationsGateway;
-  const sockets = new Map<string, { emit: jest.Mock; room?: string }>();
+  const sockets = new Map<string, { emit: jest.Mock; rooms: Set<string> }>();
   const socket = (id: string, origin = env.CORS_ALLOWED_ORIGINS[0]) => {
-    const client = { data: {} as Record<string, unknown>, handshake: { headers: { origin, cookie: id } }, emit: jest.fn(), disconnect: jest.fn(), join: jest.fn((room: string) => { sockets.set(id, { emit: client.emit, room }); return Promise.resolve(); }) };
+    const client = { data: {} as Record<string, unknown>, handshake: { headers: { origin, cookie: id } }, emit: jest.fn(), disconnect: jest.fn(), join: jest.fn((room: string) => {
+      const entry = sockets.get(id) ?? { emit: client.emit, rooms: new Set<string>() };
+      entry.rooms.add(room); sockets.set(id, entry); return Promise.resolve();
+    }) };
     return client;
   };
   beforeEach(() => {
     sessions.mockReset(); sockets.clear(); events = new NotificationEvents();
     organizationStatus.isSuspended.mockReset().mockImplementation((id: string) => Promise.resolve(id === 'suspended-org'));
     gateway = new NotificationsGateway(service as unknown as NotificationsService, events, organizationStatus as unknown as OrganizationStatusService);
-    gateway.afterInit({ use: jest.fn((fn: typeof middleware) => { middleware = fn; }), to: (room: string) => ({ emit: (event: string, payload: unknown) => { for (const client of sockets.values()) if (client.room === room) client.emit(event, payload); } }) } as unknown as Parameters<NotificationsGateway['afterInit']>[0]);
+    gateway.afterInit({ use: jest.fn((fn: typeof middleware) => { middleware = fn; }), to: (room: string) => ({ emit: (event: string, payload: unknown) => { for (const client of sockets.values()) if (client.rooms.has(room)) client.emit(event, payload); } }) } as unknown as Parameters<NotificationsGateway['afterInit']>[0]);
   });
   it('rejects unauthenticated connections and disallowed origins', async () => {
     sessions.mockResolvedValue(null);
@@ -48,6 +51,22 @@ describe('NotificationsGateway authentication and private user rooms', () => {
     }
     for (const event of ['notification:new', 'notification:read', 'notification:unread-count']) events.emit('example-a', event, { id: 'example-notification', count: 0 });
     expect(a1.emit).toHaveBeenCalledTimes(3); expect(a2.emit).toHaveBeenCalledTimes(3); expect(b.emit).not.toHaveBeenCalled();
+  });
+  it('joins the active organization room and sends org-wide events only to that organization', async () => {
+    const inOrg = socket('in-org'), sameOrgOtherUser = socket('same-org'), otherOrg = socket('other-org'), noOrg = socket('no-org');
+    for (const [client, userId, organizationId] of [[inOrg, 'example-a', 'org-1'], [sameOrgOtherUser, 'example-b', 'org-1'], [otherOrg, 'example-c', 'org-2'], [noOrg, 'example-d', undefined]] as const) {
+      sessions.mockResolvedValue(exampleSession(userId, organizationId)); await gateway.authenticate(client as unknown as NotificationSocket); await gateway.handleConnection(client as unknown as NotificationSocket); client.emit.mockClear();
+    }
+    expect(inOrg.join).toHaveBeenCalledWith(organizationRoom('org-1'));
+    expect(noOrg.join).toHaveBeenCalledTimes(1);
+    events.emitToOrganization('org-1', 'ticket-category:created', { id: 'example-category' });
+    expect(inOrg.emit).toHaveBeenCalledWith('ticket-category:created', { id: 'example-category' });
+    expect(sameOrgOtherUser.emit).toHaveBeenCalledWith('ticket-category:created', { id: 'example-category' });
+    expect(otherOrg.emit).not.toHaveBeenCalled(); expect(noOrg.emit).not.toHaveBeenCalled();
+  });
+  it('contains organization broadcast failures', () => {
+    events.server = { to: () => { throw new Error('Invented emit failure'); } } as unknown as Namespace;
+    expect(() => events.emitToOrganization('org-1', 'ticket-category:deleted', { id: 'x' })).not.toThrow();
   });
   it('refuses a connection whose active organization is suspended, with the reason', async () => {
     sessions.mockResolvedValue(exampleSession('example-a', 'suspended-org'));

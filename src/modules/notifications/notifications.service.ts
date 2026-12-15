@@ -70,8 +70,11 @@ export class NotificationsService {
     return { count: await this.unreadCount(userId) };
   }
 
-  /** Resolve recipients after commit; reporter is createdById, with the original CREATED activity as a legacy fallback. */
-  async ticketEvent(ticketId: string, organizationId: string, actorUserId: string | undefined, type: NotificationType, newAssigneeIds?: string[]) {
+  /**
+   * Resolve recipients after commit; reporter is createdById, with the original CREATED activity as a legacy fallback.
+   * `excludeUserIds` skips people who get a more specific notification for the same action (e.g. a mention).
+   */
+  async ticketEvent(ticketId: string, organizationId: string, actorUserId: string | undefined, type: NotificationType, newAssigneeIds?: string[], excludeUserIds: readonly string[] = []) {
     try {
       const ticket = await this.prisma.tickets.findFirst({ where: { id: ticketId, organizationId }, include: { assignees: { include: { member: true } } } });
       if (!ticket) return;
@@ -80,7 +83,38 @@ export class NotificationsService {
         ? ticket.assignees.filter(row => newAssigneeIds?.includes(row.memberId)).map(row => row.member.userId)
         : [...ticket.assignees.map(row => row.member.userId), ...(reporter?.actor?.userId ? [reporter.actor.userId] : [])];
       const title = type === NOTIFICATION_TYPES.ticketAssigned ? 'Ticket assigned to you' : type === NOTIFICATION_TYPES.ticketComment ? 'New ticket comment' : 'Ticket status changed';
-      await this.createMany(recipients.map(recipientUserId => ({ organizationId, recipientUserId, actorUserId, type, title, body: ticket.title, link: `/tickets/${ticketId}`, entityType: 'ticket', entityId: ticketId })));
+      const excluded = new Set(excludeUserIds);
+      await this.createMany(recipients.filter(recipientUserId => !excluded.has(recipientUserId)).map(recipientUserId => ({ organizationId, recipientUserId, actorUserId, type, title, body: ticket.title, link: `/tickets/${ticketId}`, entityType: 'ticket', entityId: ticketId })));
     } catch { this.logger.warn('Ticket notification failed after the action committed.'); }
   }
+
+  /**
+   * Tell each mentioned person, after the comment commits. The caller passes only people
+   * who can open the ticket; `create` skips the author, so mentioning yourself sends nothing.
+   */
+  async ticketMention(ticketId: string, organizationId: string, actorUserId: string | undefined, recipientUserIds: readonly string[], commentText: string) {
+    try {
+      if (!recipientUserIds.length) return;
+      const [ticket, actor] = await Promise.all([
+        this.prisma.tickets.findFirst({ where: { id: ticketId, organizationId }, select: { title: true, ticketNumber: true } }),
+        actorUserId ? this.prisma.user.findUnique({ where: { id: actorUserId }, select: { name: true, email: true } }) : null,
+      ]);
+      if (!ticket) return;
+      const title = truncate(`${actor?.name || actor?.email || 'Someone'} mentioned you on #${ticket.ticketNumber}`, NOTIFICATION_TITLE_MAX_LENGTH);
+      const body = truncate(`${ticket.title}: ${commentText.replace(/\s+/g, ' ').trim()}`, MENTION_BODY_MAX_LENGTH);
+      await this.createMany(recipientUserIds.map(recipientUserId => ({
+        organizationId, recipientUserId, actorUserId, type: NOTIFICATION_TYPES.ticketMention, title, body,
+        link: `/tickets/${ticketId}`, entityType: 'ticket', entityId: ticketId,
+      })));
+    } catch { this.logger.warn('Mention notification failed after the comment committed.'); }
+  }
+}
+
+/** The notifications.title column is VARCHAR(200). */
+const NOTIFICATION_TITLE_MAX_LENGTH = 200;
+/** Enough of the comment to read in the inbox without opening the ticket. */
+const MENTION_BODY_MAX_LENGTH = 280;
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 }

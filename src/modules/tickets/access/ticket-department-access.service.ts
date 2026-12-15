@@ -1,9 +1,17 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { isOrgAdminRole } from '../../../common/constants/org-roles.constants';
+import { ORG_ADMIN_ROLES, isOrgAdminRole } from '../../../common/constants/org-roles.constants';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { TICKET_DETAIL_INCLUDE } from '../constants/ticket.constants';
+
+/** The ticket fields that decide who may open it. */
+export interface TicketViewerContext {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly createdById: string | null;
+  readonly teamId: string | null;
+}
 
 export interface TicketDepartmentScope {
   readonly organizationId: string;
@@ -55,6 +63,22 @@ export class TicketDepartmentAccessService {
   async assertTicket(scope: TicketDepartmentScope, id: string, client: AccessClient = this.prisma): Promise<void> {
     const ticket = await client.tickets.findFirst({ where: this.where(scope, { id }), select: { id: true } });
     if (!ticket) throw new NotFoundException('Ticket not found in this organization.');
+  }
+
+  /**
+   * Members who can open this ticket: the same rule as `where`, seen from the
+   * member side (admins, the creator, assignees, and members of the ticket's team).
+   */
+  viewerWhere(ticket: TicketViewerContext): Prisma.MemberWhereInput {
+    return {
+      organizationId: ticket.organizationId,
+      OR: [
+        { role: { in: [...ORG_ADMIN_ROLES] } },
+        { ticketAssignees: { some: { ticketId: ticket.id } } },
+        ...(ticket.createdById ? [{ userId: ticket.createdById }] : []),
+        ...(ticket.teamId ? [{ user: { teamMembers: { some: { teamId: ticket.teamId } } } }] : []),
+      ],
+    };
   }
 
   assertTeam(scope: TicketDepartmentScope, teamId: string | null | undefined): void {

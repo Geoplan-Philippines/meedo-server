@@ -14,6 +14,7 @@ import { TicketActivityService } from './activity/ticket-activity.service';
 import {
   MAX_TICKET_NUMBER_RETRIES,
   TICKET_INCLUDE,
+  TICKET_TITLE_MAX_LENGTH,
   TICKET_NUMBER_MAX,
   TICKET_NUMBER_MIN,
   TICKET_SORTABLE_FIELDS,
@@ -29,6 +30,7 @@ import {
 } from './constants/ticket.constants';
 import { TicketDepartmentAccessService, TicketDepartmentScope } from './access/ticket-department-access.service';
 import { assertProjectAssignable } from '../maintenance/projects/utils/assert-project-assignable';
+import { applyTitlePrefix } from './utils/ticket-title-prefix';
 import {
   ACTIVE_SLA_POLICY_WHERE,
   SLA_POLICY_RULE_SELECT,
@@ -166,7 +168,12 @@ export class TicketsService {
       if (data.assigneeIds?.some(id => id !== scope.memberId)) throw new ForbiddenException('Members can assign their own tickets only to themselves.');
     }
     this.assertDueDateNotPast(data.dueDate);
-    await this.validateReferences(data, organizationId, null);
+    const category = await this.validateReferences(data, organizationId, null);
+    // A prefixed category puts "[PREFIX] " in front; any other known prefix the title starts with is replaced, never stacked.
+    const titlePrefix = category?.titlePrefix ?? null;
+    const title = titlePrefix
+      ? this.prefixedTitle(data.title, titlePrefix, await this.organizationTitlePrefixes(this.prisma, organizationId))
+      : data.title;
 
     const uniqueAssigneeIds = data.assigneeIds?.length ? [...new Set(data.assigneeIds)] : scope.isAdmin ? [] : [scope.memberId];
     const actorMemberId = scope.memberId;
@@ -181,7 +188,8 @@ export class TicketsService {
           const created = await tx.tickets.create({
             data: {
               ticketNumber: this.generateTicketNumber(),
-              title: data.title,
+              title,
+              appliedTitlePrefix: titlePrefix,
               description: data.description,
               priority: data.priority,
               dueDate: data.dueDate,
@@ -249,6 +257,10 @@ export class TicketsService {
           priority: true,
           dueDate: true,
           projectId: true,
+          title: true,
+          categoryId: true,
+          appliedTitlePrefix: true,
+          category: { select: { titlePrefix: true } },
           assignees: { select: { memberId: true } },
         },
       });
@@ -267,7 +279,10 @@ export class TicketsService {
       if (scope.isAdmin || existing.teamId || (data.teamId !== undefined && data.teamId !== existing.teamId)) this.access.assertTeam(scope, data.teamId !== undefined ? data.teamId : existing.teamId);
 
       this.assertDueDateNotPastOnChange(data.dueDate, existing.dueDate);
-      await this.validateReferences(data, organizationId, existing.projectId);
+      const category = await this.validateReferences(data, organizationId, existing.projectId);
+      const retitled = data.categoryId !== undefined && data.categoryId !== existing.categoryId
+        ? await this.retitleForCategory(tx, organizationId, existing, data.title ?? existing.title, category?.titlePrefix ?? null)
+        : {};
 
       const { assigneeIds, relatedTicketIds, ...ticketData } = data;
       if (relatedTicketIds !== undefined) {
@@ -298,6 +313,7 @@ export class TicketsService {
         where: { ...this.access.where(scope), id },
         data: {
           ...ticketData,
+          ...retitled,
           ...(resolvedAt !== undefined ? { resolvedAt } : {}),
           ...(firstRespondedAt ? { firstRespondedAt } : {}),
         },
@@ -335,6 +351,43 @@ export class TicketsService {
     if (!projectId) return;
     const project = await this.prisma.project.findFirst({ where: { id: projectId, organizationId, members: { some: { organizationId, userId } } }, select: { id: true } });
     if (!project) throw new ForbiddenException('Choose a project you are a member of, or create the ticket without a project.');
+  }
+
+  /** Every prefix in use in the organization: the tags a new prefix replaces instead of stacking on. */
+  private async organizationTitlePrefixes(client: Pick<Prisma.TransactionClient, 'ticketCategory'>, organizationId: string): Promise<string[]> {
+    const categories = await client.ticketCategory.findMany({
+      where: { organizationId, titlePrefix: { not: null } },
+      select: { titlePrefix: true },
+    });
+    return categories.flatMap((category) => (category.titlePrefix ? [category.titlePrefix] : []));
+  }
+
+  /**
+   * On a category change, swaps the title's old prefix for the new category's, or
+   * takes it off when the new category has none. The old prefix is the one the
+   * server applied and the old category's current one; editing a category's prefix
+   * later never renames tickets, so both can differ.
+   */
+  private async retitleForCategory(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    existing: { appliedTitlePrefix: string | null; category: { titlePrefix: string | null } | null },
+    title: string,
+    prefix: string | null,
+  ): Promise<{ title: string; appliedTitlePrefix: string | null }> {
+    const previous = [existing.appliedTitlePrefix, existing.category?.titlePrefix ?? null];
+    const removable = prefix ? [...previous, ...(await this.organizationTitlePrefixes(tx, organizationId))] : previous;
+    return { title: this.prefixedTitle(title, prefix, removable), appliedTitlePrefix: prefix };
+  }
+
+  private prefixedTitle(title: string, prefix: string | null, removable: (string | null)[]): string {
+    const result = applyTitlePrefix(title, prefix, removable);
+    if (result.length > TICKET_TITLE_MAX_LENGTH) {
+      throw new BadRequestException(
+        `With the [${prefix}] prefix the title is ${result.length} characters. Shorten it to ${TICKET_TITLE_MAX_LENGTH} or fewer.`,
+      );
+    }
+    return result;
   }
 
   private async notify(...args: Parameters<NotificationsService['ticketEvent']>) {
@@ -438,12 +491,15 @@ export class TicketsService {
     }
   }
 
-  /** `currentProjectId` is the ticket's project before this save (null on create). */
+  /**
+   * `currentProjectId` is the ticket's project before this save (null on create).
+   * Returns the chosen category, if the save sets one, for its title prefix.
+   */
   private async validateReferences(
     data: Partial<CreateTicketDTO>,
     organizationId: string,
     currentProjectId: string | null,
-  ): Promise<void> {
+  ): Promise<{ id: string; titlePrefix: string | null } | null> {
     if (data.ticketStatusId) {
       const status = await this.prisma.ticketStatus.findFirst({
         where: { id: data.ticketStatusId, organizationId },
@@ -454,10 +510,11 @@ export class TicketsService {
       }
     }
 
+    let category: { id: string; titlePrefix: string | null } | null = null;
     if (data.categoryId) {
-      const category = await this.prisma.ticketCategory.findFirst({
+      category = await this.prisma.ticketCategory.findFirst({
         where: { id: data.categoryId, organizationId },
-        select: { id: true },
+        select: { id: true, titlePrefix: true },
       });
       if (!category) {
         throw new NotFoundException('Ticket category not found in this organization.');
@@ -487,6 +544,7 @@ export class TicketsService {
     if (data.projectId) {
       await assertProjectAssignable(this.prisma, data.projectId, organizationId, currentProjectId);
     }
+    return category;
   }
 
   private async validateRelatedTickets(

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma, TicketCategory } from "@prisma/client";
 
 import { PaginatedResponse } from "../../../../common/responses/paginated-api.response";
@@ -6,31 +6,51 @@ import { containsInsensitive, pageArgs, termSearchWhere, toPage } from "../../..
 import { GetTicketCategoriesQueryDTO } from "../dto/get-ticket-categories-query.dto";
 
 import { PrismaService } from "../../../../core/database/prisma.service";
+import { NotificationEvents } from "../../../notifications/notification-events";
 import { CreateTicketCategoryDTO } from "../dto/create-ticket-category.dto";
 import { UpdateTicketCategoryDTO } from "../dto/update-ticket-category.dto";
-import { resolveAdminActor } from "../../audit/maintenance-audit";
+import { resolveAdminActor } from "../../../../common/utils/org-admin";
+
+/** Socket events every open tab in the organization receives after a category write commits. */
+export const TICKET_CATEGORY_EVENTS = {
+  created: "ticket-category:created",
+  updated: "ticket-category:updated",
+  deleted: "ticket-category:deleted",
+} as const;
+
+const ADMIN_ONLY_MESSAGE = "Only organization owners and admins can manage ticket categories.";
 
 @Injectable()
 export class TicketCategoriesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private events: NotificationEvents,
+  ) {}
 
   async createTicketCategory(
     createTicketCategoryDTO: CreateTicketCategoryDTO,
     organizationId: string,
     userId?: string,
   ): Promise<TicketCategory> {
-    await resolveAdminActor(this.prisma, organizationId, userId);
-    return this.prisma.ticketCategory.create({
-      data: {
-        name: createTicketCategoryDTO.name,
-        description: createTicketCategoryDTO.description,
-        organization: {
-          connect: {
-            id: organizationId,
+    await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
+    const titlePrefix = createTicketCategoryDTO.titlePrefix ?? null;
+    await this.assertUnique(organizationId, { name: createTicketCategoryDTO.name, titlePrefix });
+    const category = await this.withConflictMessages(organizationId, { name: createTicketCategoryDTO.name, titlePrefix }, () =>
+      this.prisma.ticketCategory.create({
+        data: {
+          name: createTicketCategoryDTO.name,
+          description: createTicketCategoryDTO.description,
+          titlePrefix,
+          organization: {
+            connect: {
+              id: organizationId,
+            },
           },
         },
-      },
-    });
+      }),
+    );
+    this.events.emitToOrganization(organizationId, TICKET_CATEGORY_EVENTS.created, category);
+    return category;
   }
 
   async getAllTicketCategories(
@@ -42,6 +62,7 @@ export class TicketCategoriesService {
       ...termSearchWhere<Prisma.TicketCategoryWhereInput>(query.search, (term) => [
         { name: containsInsensitive(term) },
         { description: containsInsensitive(term) },
+        { titlePrefix: containsInsensitive(term) },
       ]),
     };
     const field = query.sortField ?? "name";
@@ -53,18 +74,24 @@ export class TicketCategoriesService {
     return toPage(categories, total, query);
   }
 
+  /** Changing the prefix applies to tickets created or re-categorized afterwards; existing titles stay as they are. */
   async updateTicketCategory(
     id: string,
     data: UpdateTicketCategoryDTO,
     organizationId: string,
     userId?: string,
   ): Promise<TicketCategory> {
-    await resolveAdminActor(this.prisma, organizationId, userId);
+    await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
     await this.ensureExists(id, organizationId);
-    return this.prisma.ticketCategory.update({
-      where: { id },
-      data,
-    });
+    await this.assertUnique(organizationId, data, id);
+    const category = await this.withConflictMessages(organizationId, data, () =>
+      this.prisma.ticketCategory.update({
+        where: { id },
+        data,
+      }),
+    );
+    this.events.emitToOrganization(organizationId, TICKET_CATEGORY_EVENTS.updated, category);
+    return category;
   }
 
   async deleteTicketCategory(
@@ -72,11 +99,13 @@ export class TicketCategoriesService {
     organizationId: string,
     userId?: string,
   ): Promise<TicketCategory> {
-    await resolveAdminActor(this.prisma, organizationId, userId);
+    await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
     await this.ensureExists(id, organizationId);
-    return this.prisma.ticketCategory.delete({
+    const category = await this.prisma.ticketCategory.delete({
       where: { id },
     });
+    this.events.emitToOrganization(organizationId, TICKET_CATEGORY_EVENTS.deleted, { id: category.id });
+    return category;
   }
 
   private async ensureExists(
@@ -92,5 +121,55 @@ export class TicketCategoriesService {
         "Ticket category not found in this organization.",
       );
     }
+  }
+
+  /** Names and prefixes are unique per organization; say which one clashes, and with what. */
+  private async assertUnique(
+    organizationId: string,
+    values: { name?: string; titlePrefix?: string | null },
+    excludeId?: string,
+  ): Promise<void> {
+    const clauses: Prisma.TicketCategoryWhereInput[] = [];
+    if (values.name !== undefined) clauses.push({ name: values.name });
+    if (values.titlePrefix) clauses.push({ titlePrefix: values.titlePrefix });
+    if (!clauses.length) return;
+
+    const clash = await this.prisma.ticketCategory.findFirst({
+      where: { organizationId, OR: clauses, ...(excludeId ? { NOT: { id: excludeId } } : {}) },
+      select: { name: true, titlePrefix: true },
+    });
+    if (!clash) return;
+    if (values.titlePrefix && clash.titlePrefix === values.titlePrefix) throw this.prefixTaken(values.titlePrefix, clash.name);
+    throw this.nameTaken(clash.name);
+  }
+
+  /** A concurrent write can still hit the unique indexes; turn that into the same messages. */
+  private async withConflictMessages<T>(
+    organizationId: string,
+    values: { name?: string; titlePrefix?: string | null },
+    write: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+      const target = JSON.stringify(error.meta?.target ?? "");
+      if (values.titlePrefix && /title_?prefix/i.test(target)) {
+        const owner = await this.prisma.ticketCategory.findFirst({
+          where: { organizationId, titlePrefix: values.titlePrefix },
+          select: { name: true },
+        });
+        throw this.prefixTaken(values.titlePrefix, owner?.name ?? "another category");
+      }
+      throw this.nameTaken(values.name ?? "");
+    }
+  }
+
+  private prefixTaken(prefix: string, owner: string): ConflictException {
+    return new ConflictException(`The prefix ${prefix} is already used by "${owner}". Choose another prefix.`);
+  }
+
+  private nameTaken(name: string): ConflictException {
+    return new ConflictException(`A category named "${name}" already exists. Choose another name.`);
   }
 }

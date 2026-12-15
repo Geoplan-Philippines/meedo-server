@@ -9,7 +9,7 @@ import {
   OrganizationStatusService,
   OrganizationSuspendedError,
 } from '../../core/organization-status/organization-status.service';
-import { NotificationEvents, notificationRoom } from './notification-events';
+import { NotificationEvents, notificationRoom, organizationRoom } from './notification-events';
 import { NotificationsService } from './notifications.service';
 
 export type NotificationSocketData = { userId?: string; organizationId?: string };
@@ -54,6 +54,9 @@ export class NotificationsGateway implements OnGatewayInit, OnGatewayConnection 
     if (!userId) { socket.disconnect(true); return; }
     try {
       await socket.join(notificationRoom(userId));
+      // Org-wide events reach only the organization this session had active when it connected;
+      // the client reconnects when the user switches organizations.
+      if (socket.data.organizationId) await socket.join(organizationRoom(socket.data.organizationId));
       socket.emit('notification:unread-count', { count: await this.notificationsService.unreadCount(userId) });
     } catch { this.logger.warn('Notification socket initialization failed.'); socket.disconnect(true); }
   }

@@ -3,6 +3,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { PrismaService } from "../../core/database/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { NotificationEvents } from "../notifications/notification-events";
 import { ClientsController } from "./clients/clients.controller";
 import { ClientsService } from "./clients/clients.service";
 import { ProjectsController } from "./projects/projects.controller";
@@ -55,7 +56,11 @@ describe("Every maintenance write checks the acting organization role", () => {
     member: { findUnique: jest.fn(async () => ({ id: "actor-member", role })) },
     project: delegate(),
     client: delegate(),
-    ticketCategory: delegate(),
+    ticketCategory: {
+      ...delegate(),
+      // The name/prefix uniqueness lookup (an OR query) finds no clash; existence checks find the row.
+      findFirst: jest.fn(({ where }: { where: object }) => Promise.resolve("OR" in where ? null : row)),
+    },
     projectMember: {
       createMany: jest.fn().mockResolvedValue({ count: 1 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -81,6 +86,7 @@ describe("Every maintenance write checks the acting organization role", () => {
           provide: NotificationsService,
           useValue: { create: jest.fn(), createMany: jest.fn() },
         },
+        { provide: NotificationEvents, useValue: { emitToOrganization: jest.fn(), emit: jest.fn() } },
       ],
     }).compile();
     // Exercise real HTTP routing and real role checks; stub only external Apptivo work.

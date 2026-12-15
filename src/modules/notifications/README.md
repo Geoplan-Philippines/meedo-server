@@ -13,9 +13,21 @@ ticket's `createdById` / `createdBy` relation. The original CREATED activity is 
 legacy fallback when `createdById` is absent. Status changes and comments notify
 the reporter and assignees; assignment notifications target new assignees.
 
+Comment mentions (`@[Label](userId)` tokens, stored as `TicketCommentMention`
+rows) send `ticket_mention` through `NotificationsService.ticketMention` after
+the comment commits. Mentioned people are left out of the generic
+`ticket_comment` notice for that comment, so they get one notification, not two.
+Editing a comment notifies only people newly mentioned. A self-mention sends
+nothing, because the service skips the actor.
+
 The gateway shares the API port and `CORS_ALLOWED_ORIGINS` (comma-separated exact
 origins, credentials enabled, no wildcard). The server resolves Better Auth from
-handshake cookies and chooses `user:<authenticated user id>` itself. There are no
+handshake cookies and chooses `user:<authenticated user id>` itself. It also joins
+`org:<active organization id>` from the same session, for organization-wide
+updates sent with `NotificationEvents.emitToOrganization`; ticket categories use
+it for `ticket-category:created`, `ticket-category:updated` (full category) and
+`ticket-category:deleted` (`{ id }`). Switching organization reconnects the
+socket, which moves it to the new organization room. There are no
 client-controlled room joins. Inbox reads/updates are scoped to the logged-in
 recipient across their organizations. Read events and counts update all their
 tabs after the database write commits.
