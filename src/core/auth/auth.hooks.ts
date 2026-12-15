@@ -61,4 +61,55 @@ export const organizationHooks = {
     await seedLeadSystemFields(prisma, organization.id);
     await seedSubscriberSystemFields(prisma, organization.id);
   },
+  afterAcceptInvitation: async ({
+    invitation,
+    member,
+    user,
+  }: {
+    invitation: { id: string; teamId?: string | null; jobTitle?: string | null };
+    member: { id: string };
+    user: { id: string };
+    organization: { id: string };
+  }) => {
+    const hasJobTitle = 'jobTitle' in invitation && invitation.jobTitle !== undefined;
+    const hasTeamId = 'teamId' in invitation && invitation.teamId !== undefined;
+
+    const invitationRecord =
+      hasJobTitle && hasTeamId
+        ? {
+            jobTitle: typeof invitation.jobTitle === 'string' ? invitation.jobTitle : null,
+            teamId: typeof invitation.teamId === 'string' ? invitation.teamId : null,
+          }
+        : await prisma.invitation.findUnique({
+            where: { id: invitation.id },
+            select: { jobTitle: true, teamId: true },
+          });
+
+    const jobTitle = hasJobTitle
+      ? typeof invitation.jobTitle === 'string'
+        ? invitation.jobTitle
+        : null
+      : (invitationRecord?.jobTitle ?? null);
+    const teamId = hasTeamId
+      ? typeof invitation.teamId === 'string'
+        ? invitation.teamId
+        : null
+      : (invitationRecord?.teamId ?? null);
+
+    await prisma.member.update({
+      where: { id: member.id },
+      data: {
+        onboardingRequired: true,
+        ...(jobTitle ? { jobTitle } : {}),
+      },
+    });
+
+    if (teamId) {
+      await prisma.teamMember.upsert({
+        where: { teamId_userId: { teamId, userId: user.id } },
+        create: { teamId, userId: user.id },
+        update: {},
+      });
+    }
+  },
 };

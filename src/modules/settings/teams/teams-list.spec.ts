@@ -9,7 +9,20 @@ const prisma = {
   team: { findMany: jest.fn(), count: jest.fn() },
 };
 
-const team = { id: 'team-1', name: 'Ops', organizationId: 'org-1', createdAt: new Date(), updatedAt: new Date(), _count: { teamMembers: 4 } };
+const team = {
+  id: 'team-1',
+  name: 'Ops',
+  organizationId: 'org-1',
+  parentTeamId: null,
+  parentTeam: null,
+  description: null,
+  welcomeMessage: null,
+  sortOrder: 0,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  teamMembers: [],
+  _count: { teamMembers: 4 },
+};
 
 describe('TeamsService.listTeams', () => {
   let service: TeamsService;
@@ -25,10 +38,23 @@ describe('TeamsService.listTeams', () => {
     prisma.team.count.mockResolvedValue(1);
   });
 
-  it('pages teams A-Z with member counts', async () => {
+  it('pages teams A-Z with member counts, hierarchy fields, and leads', async () => {
     const result = await service.listTeams({ page: 1, limit: 25 }, 'org-1', 'user-1');
 
-    const row = { id: team.id, name: team.name, organizationId: team.organizationId, createdAt: team.createdAt, updatedAt: team.updatedAt, memberCount: 4 };
+    const row = {
+      id: team.id,
+      name: team.name,
+      organizationId: team.organizationId,
+      parentTeamId: null,
+      parentTeam: null,
+      description: null,
+      welcomeMessage: null,
+      sortOrder: 0,
+      createdAt: team.createdAt,
+      updatedAt: team.updatedAt,
+      memberCount: 4,
+      leads: [],
+    };
     expect(result).toEqual({ data: [row], meta: { total: 1, page: 1, limit: 25, lastPage: 1 } });
     expect(prisma.team.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { organizationId: 'org-1' },
@@ -36,6 +62,47 @@ describe('TeamsService.listTeams', () => {
       skip: 0,
       take: 25,
     }));
+  });
+
+  it('maps parentTeam, metadata fields, and team leads', async () => {
+    const subTeam = {
+      ...team,
+      id: 'team-2',
+      name: 'Field Survey',
+      parentTeamId: 'team-1',
+      parentTeam: { id: 'team-1', name: 'Ops' },
+      description: 'On-site survey unit',
+      welcomeMessage: 'Welcome to Field Survey!',
+      sortOrder: 2,
+      teamMembers: [
+        {
+          userId: 'lead-1',
+          user: { name: 'Grace', email: 'grace@geo.dev', image: 'https://img/grace.png' },
+        },
+      ],
+      _count: { teamMembers: 6 },
+    };
+    prisma.team.findMany.mockResolvedValueOnce([subTeam]);
+
+    const result = await service.listTeams({ page: 1, limit: 25 }, 'org-1', 'user-1');
+
+    expect(result.data[0]).toMatchObject({
+      id: 'team-2',
+      parentTeamId: 'team-1',
+      parentTeam: { id: 'team-1', name: 'Ops' },
+      description: 'On-site survey unit',
+      welcomeMessage: 'Welcome to Field Survey!',
+      sortOrder: 2,
+      memberCount: 6,
+      leads: [
+        {
+          userId: 'lead-1',
+          name: 'Grace',
+          email: 'grace@geo.dev',
+          image: 'https://img/grace.png',
+        },
+      ],
+    });
   });
 
   it('keeps only the caller\'s teams with mine, searches by name and sorts by member count', async () => {

@@ -4,12 +4,17 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  MaxFileSizeValidator,
   Param,
+  ParseFilePipe,
   Patch,
   Post,
   Req,
   UnauthorizedException,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 
 import { OrgRoles, Public, Session } from '@thallesp/nestjs-better-auth';
@@ -19,6 +24,8 @@ import { AdminService } from './admin.service';
 import { InviteMemberDTO } from './dto/invite-member.dto';
 import { SetPasswordDTO } from './dto/set-password.dto';
 import { UpdateMemberDTO } from './dto/update-member.dto';
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 @Controller('admin')
 export class AdminController {
@@ -117,6 +124,26 @@ export class AdminController {
       body,
       this.getActiveOrganizationId(session),
       this.getUserId(session),
+    );
+  }
+
+  @Post('members/:memberId/photo')
+  @OrgRoles(['owner', 'admin'])
+  @UseInterceptors(FileInterceptor('file'))
+  uploadMemberPhoto(
+    @Param('memberId') memberId: string,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [new MaxFileSizeValidator({ maxSize: MAX_AVATAR_BYTES })],
+      }),
+    )
+    file: Express.Multer.File,
+    @Session() session: UserSession,
+  ) {
+    return this.adminService.uploadMemberPhoto(
+      memberId,
+      file,
+      this.getActiveOrganizationId(session),
     );
   }
 

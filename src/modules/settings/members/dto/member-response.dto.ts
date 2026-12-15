@@ -6,6 +6,7 @@ class TeamRefDTO {
 }
 
 class MemberTeamMemberDTO {
+  @ApiProperty() isLead!: boolean;
   @ApiProperty({ type: TeamRefDTO }) team!: TeamRefDTO;
 }
 
@@ -31,6 +32,10 @@ export class MemberListRowDTO {
   @ApiProperty() organizationId!: string;
   @ApiProperty() userId!: string;
   @ApiProperty({ enum: ['member', 'admin', 'owner'] }) role!: string;
+  @ApiProperty({ nullable: true, type: String }) jobTitle!: string | null;
+  @ApiProperty() onboardingRequired!: boolean;
+  @ApiProperty({ nullable: true, type: Date }) onboardingCompletedAt!: Date | null;
+  @ApiProperty({ nullable: true, type: Date }) onboardingDismissedAt!: Date | null;
   @ApiProperty() createdAt!: Date;
   @ApiProperty({ type: MemberUserDTO }) user!: MemberUserDTO;
   @ApiProperty({ type: [MemberDeploymentDTO], description: 'Client deployments active today; empty means internal today' })

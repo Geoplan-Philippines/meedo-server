@@ -20,6 +20,12 @@ export class InviteMemberDTO {
   name?: string;
 
   @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(120)
+  jobTitle?: string;
+
+  @IsOptional()
   @IsUUID()
   teamId?: string;
 }
