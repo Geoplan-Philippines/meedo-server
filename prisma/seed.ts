@@ -13,30 +13,90 @@ import { hashPassword } from 'better-auth/crypto';
 import { SYSTEM_STATUSES } from '../src/common/constants/statuses.constants';
 import { auth } from '../src/core/auth/auth';
 import { prisma } from '../src/core/database/prisma.client';
+import { buildDefaultOnboardingContent } from '../src/modules/onboarding/onboarding-defaults';
 import { legacyStableId, stableId } from './seed-id';
 import { assertSafeSeedTarget } from './seed-target';
 
-const ORG_NAME = 'Geoplan Philippines Inc.';
+const ORG_NAME = 'Geoplan Philippines, Inc.';
 const ORG_SLUG = 'geoplan-philippines-inc';
 const DEFAULT_MEMBER_PASSWORD = 'default123';
 const WORKDAY_COUNT = 10;
 
+interface TeamSeed {
+  name: string;
+  legacyName?: string;
+  parentName?: string;
+  sortOrder: number;
+  description: string;
+  welcomeMessage: string;
+}
+
 const TEAM_SEEDS = [
   {
-    name: 'System Developer',
-    legacyName: 'IT / System Developer',
+    name: 'President/CEO',
+    sortOrder: 0,
+    description: 'Executive leadership guiding company vision, strategy, client partnerships, and cross-department alignment.',
+    welcomeMessage: 'Our door is always open — bring ideas, raise blockers early, and take pride in building something meaningful together.',
   },
   {
-    name: 'Business Development',
-    legacyName: 'Business Development Group',
+    name: 'Admin',
+    legacyName: 'Business Development',
+    parentName: 'President/CEO',
+    sortOrder: 1,
+    description: 'Human resources, office operations, government compliance, facilities, and employee onboarding & support.',
+    welcomeMessage: 'Need help with company IDs, biometrics, government benefits, or office logistics? Admin is your first stop!',
   },
   {
     name: 'Sales',
+    parentName: 'President/CEO',
+    sortOrder: 2,
+    description: 'Client acquisition, proposals, account management, and commercial partnerships across enterprise accounts.',
+    welcomeMessage: 'Welcome to Sales! Pair up with your team lead during your first week to walk through active accounts and proposal workflows.',
+  },
+  {
+    name: 'AV / Audio Visual',
+    parentName: 'President/CEO',
+    sortOrder: 3,
+    description: 'Design, installation, commissioning, and on-site support for commercial audio-visual and conferencing systems.',
+    welcomeMessage: 'Welcome to the AV team! Coordinate with the AV lead for your site safety orientation, equipment checklist, and field schedule.',
+  },
+  {
+    name: 'Finance',
+    parentName: 'President/CEO',
+    sortOrder: 4,
+    description: 'Accounting, payroll, billing, client invoicing, reimbursements, and financial planning.',
+    welcomeMessage: 'Welcome to Finance! Reach out for payroll enrollment, expense reimbursement procedures, and billing schedules.',
   },
   {
     name: 'Marketing',
+    parentName: 'President/CEO',
+    sortOrder: 5,
+    description: 'Brand identity, digital campaigns, website leads, newsletters, and event/product communications.',
+    welcomeMessage: 'Welcome to Marketing! Dive into our brand guidelines, campaign calendar, and CRM lead pipelines inside Meedo.',
   },
-] as const;
+  {
+    name: 'IT & Operations',
+    parentName: 'President/CEO',
+    sortOrder: 6,
+    description: 'Umbrella division overseeing field technical engineering, service delivery operations, and internal software development.',
+    welcomeMessage: 'Welcome to IT & Operations — home to our Technical and System Developers teams powering Geoplan and client deployments.',
+  },
+  {
+    name: 'Technical',
+    parentName: 'IT & Operations',
+    sortOrder: 1,
+    description: 'Infrastructure setup, hardware servicing, network troubleshooting, field maintenance, and technical SLA support.',
+    welcomeMessage: 'Welcome to Technical! Check in with the Technical Lead for toolkits, escalation procedures, and ticket SLA targets.',
+  },
+  {
+    name: 'System Developers',
+    legacyName: 'System Developer',
+    parentName: 'IT & Operations',
+    sortOrder: 2,
+    description: 'Full-stack engineering, internal ERP (Meedo), client software integrations, automation, and quality assurance.',
+    welcomeMessage: 'Welcome to System Developers! Ask your lead for repository access, local dev setup, and your starter onboarding ticket.',
+  },
+] as const satisfies readonly TeamSeed[];
 
 type TeamName = (typeof TEAM_SEEDS)[number]['name'];
 
@@ -55,8 +115,13 @@ interface UserSeed {
   email: string;
   password: string;
   employeeCode: string;
-  role: 'member' | 'owner';
+  role: 'member' | 'owner' | 'admin';
   teamName?: TeamName;
+  jobTitle?: string;
+  bio?: string;
+  image?: string;
+  isLead?: boolean;
+  onboardingRequired?: boolean;
 }
 
 interface SeededUser {
@@ -72,46 +137,21 @@ const USER_SEEDS: UserSeed[] = [
     password: 'admin123',
     employeeCode: 'DEMO-ADMIN-001',
     role: 'owner',
-  },
-  {
-    name: 'Ace Gabriel',
-    email: 'acegabriel0809@gmail.com',
-    password: 'pogingace',
-    employeeCode: 'DEMO-SD-001',
-    role: 'member',
-    teamName: 'System Developer',
-  },
-  {
-    name: 'Mary Jairelle Mangune',
-    email: 'geo.maryjairellemangune@gmail.com',
-    password: DEFAULT_MEMBER_PASSWORD,
-    employeeCode: 'DEMO-SD-002',
-    role: 'member',
-    teamName: 'System Developer',
-  },
-  {
-    name: 'Miguel Santos',
-    email: 'demo.miguel.santos@geoplanph.com',
-    password: DEFAULT_MEMBER_PASSWORD,
-    employeeCode: 'DEMO-SD-003',
-    role: 'member',
-    teamName: 'System Developer',
-  },
-  {
-    name: 'Lara Reyes',
-    email: 'demo.lara.reyes@geoplanph.com',
-    password: DEFAULT_MEMBER_PASSWORD,
-    employeeCode: 'DEMO-SD-004',
-    role: 'member',
-    teamName: 'System Developer',
+    teamName: 'President/CEO',
+    jobTitle: 'President & Chief Executive Officer',
+    bio: 'Leading Geoplan Philippines with a focus on engineering excellence, client trust, and team growth.',
+    isLead: true,
   },
   {
     name: 'Marco Villanueva',
     email: 'demo.marco.villanueva@geoplanph.com',
     password: DEFAULT_MEMBER_PASSWORD,
     employeeCode: 'DEMO-BD-001',
-    role: 'member',
-    teamName: 'Business Development',
+    role: 'admin',
+    teamName: 'Admin',
+    jobTitle: 'HR & Admin Manager',
+    bio: 'Handles people operations, workplace policies, and making sure every new teammate feels right at home.',
+    isLead: true,
   },
   {
     name: 'Sofia Mendoza',
@@ -119,7 +159,9 @@ const USER_SEEDS: UserSeed[] = [
     password: DEFAULT_MEMBER_PASSWORD,
     employeeCode: 'DEMO-BD-002',
     role: 'member',
-    teamName: 'Business Development',
+    teamName: 'Admin',
+    jobTitle: 'Admin & HR Specialist',
+    bio: 'Coordinates employee records, biometrics enrollment, and day-to-day office operations.',
   },
   {
     name: 'Daniel Cruz',
@@ -128,6 +170,9 @@ const USER_SEEDS: UserSeed[] = [
     employeeCode: 'DEMO-SALES-001',
     role: 'member',
     teamName: 'Sales',
+    jobTitle: 'Sales Manager',
+    bio: 'Partners with enterprise clients to scope solutions and build long-term relationships.',
+    isLead: true,
   },
   {
     name: 'Angela Torres',
@@ -136,6 +181,50 @@ const USER_SEEDS: UserSeed[] = [
     employeeCode: 'DEMO-SALES-002',
     role: 'member',
     teamName: 'Sales',
+    jobTitle: 'Account Executive',
+    bio: 'Manages proposals, client demos, and account renewals across Metro Manila.',
+  },
+  {
+    name: 'Rafael Bautista',
+    email: 'demo.rafael.bautista@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-AV-001',
+    role: 'member',
+    teamName: 'AV / Audio Visual',
+    jobTitle: 'Audio Visual Lead Engineer',
+    bio: 'Designs and commissions boardroom, auditorium, and digital signage AV systems.',
+    isLead: true,
+  },
+  {
+    name: 'Carlo Navarro',
+    email: 'demo.carlo.navarro@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-AV-002',
+    role: 'member',
+    teamName: 'AV / Audio Visual',
+    jobTitle: 'AV Systems Technician',
+    bio: 'Specializes in on-site AV wiring, calibration, and preventive system maintenance.',
+  },
+  {
+    name: 'Clarissa Aquino',
+    email: 'demo.clarissa.aquino@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-FIN-001',
+    role: 'member',
+    teamName: 'Finance',
+    jobTitle: 'Finance & Accounting Head',
+    bio: 'Oversees payroll, statutory remittances, client billing, and annual budgeting.',
+    isLead: true,
+  },
+  {
+    name: 'Patricia Lim',
+    email: 'demo.patricia.lim@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-FIN-002',
+    role: 'member',
+    teamName: 'Finance',
+    jobTitle: 'Accounting Associate',
+    bio: 'Processes reimbursements, vendor disbursements, and monthly financial reconciliations.',
   },
   {
     name: 'Luis Navarro',
@@ -144,6 +233,9 @@ const USER_SEEDS: UserSeed[] = [
     employeeCode: 'DEMO-MKT-001',
     role: 'member',
     teamName: 'Marketing',
+    jobTitle: 'Marketing Lead',
+    bio: 'Drives brand storytelling, digital campaigns, and lead generation across channels.',
+    isLead: true,
   },
   {
     name: 'Bea Ramos',
@@ -152,6 +244,91 @@ const USER_SEEDS: UserSeed[] = [
     employeeCode: 'DEMO-MKT-002',
     role: 'member',
     teamName: 'Marketing',
+    jobTitle: 'Content & Digital Specialist',
+    bio: 'Crafts social campaigns, client case studies, and company newsletters.',
+  },
+  {
+    name: 'Paolo Mercado',
+    email: 'demo.paolo.mercado@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-ITO-001',
+    role: 'admin',
+    teamName: 'IT & Operations',
+    jobTitle: 'Head of IT & Operations',
+    bio: 'Leads technical service delivery, infrastructure reliability, and engineering teams.',
+    isLead: true,
+  },
+  {
+    name: 'Jerome Dizon',
+    email: 'demo.jerome.dizon@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-TECH-001',
+    role: 'member',
+    teamName: 'Technical',
+    jobTitle: 'Technical Support Lead',
+    bio: 'Manages field deployments, network diagnostics, and client technical SLAs.',
+    isLead: true,
+  },
+  {
+    name: 'Kevin Morales',
+    email: 'demo.kevin.morales@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-TECH-002',
+    role: 'member',
+    teamName: 'Technical',
+    jobTitle: 'Field Technical Engineer',
+    bio: 'Handles on-site hardware installation, network maintenance, and rapid incident response.',
+  },
+  {
+    name: 'Ace Gabriel',
+    email: 'acegabriel0809@gmail.com',
+    password: 'pogingace',
+    employeeCode: 'DEMO-SD-001',
+    role: 'member',
+    teamName: 'System Developers',
+    jobTitle: 'Lead System Developer',
+    bio: 'Architects core Meedo services and mentors engineers across full-stack releases.',
+    isLead: true,
+  },
+  {
+    name: 'Mary Jairelle Mangune',
+    email: 'geo.maryjairellemangune@gmail.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-SD-002',
+    role: 'member',
+    teamName: 'System Developers',
+    jobTitle: 'Full-Stack Developer',
+    bio: 'Builds internal web applications, dashboards, and seamless API integrations.',
+  },
+  {
+    name: 'Miguel Santos',
+    email: 'demo.miguel.santos@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-SD-003',
+    role: 'member',
+    teamName: 'System Developers',
+    jobTitle: 'Backend Developer',
+    bio: 'Focuses on database performance, authentication, and reliable integrations.',
+  },
+  {
+    name: 'Lara Reyes',
+    email: 'demo.lara.reyes@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-SD-004',
+    role: 'member',
+    teamName: 'System Developers',
+    jobTitle: 'Frontend Engineer',
+    bio: 'Crafts accessible interfaces and component libraries in Angular.',
+  },
+  {
+    name: 'Jamie Rivera',
+    email: 'demo.new.hire@geoplanph.com',
+    password: DEFAULT_MEMBER_PASSWORD,
+    employeeCode: 'DEMO-SD-005',
+    role: 'member',
+    teamName: 'System Developers',
+    jobTitle: 'Junior System Developer',
+    onboardingRequired: true,
   },
 ];
 
@@ -165,15 +342,15 @@ interface TicketSeed {
 }
 
 const TICKET_SEEDS: TicketSeed[] = [
-  { ticketNumber: 910001, title: 'Implement attendance report filters', teamName: 'System Developer', categoryName: 'Change Request', statusName: 'Done', priority: TicketPriority.HIGH },
-  { ticketNumber: 910002, title: 'Complete timesheet-ticket linking', teamName: 'System Developer', categoryName: 'Software & Applications', statusName: 'Done', priority: TicketPriority.HIGH },
-  { ticketNumber: 910003, title: 'Prepare partner demo proposal', teamName: 'Business Development', categoryName: 'Service Request', statusName: 'Done', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910001, title: 'Implement attendance report filters', teamName: 'System Developers', categoryName: 'Change Request', statusName: 'Done', priority: TicketPriority.HIGH },
+  { ticketNumber: 910002, title: 'Complete timesheet-ticket linking', teamName: 'System Developers', categoryName: 'Software & Applications', statusName: 'Done', priority: TicketPriority.HIGH },
+  { ticketNumber: 910003, title: 'Prepare partner demo proposal', teamName: 'Admin', categoryName: 'Service Request', statusName: 'Done', priority: TicketPriority.MEDIUM },
   { ticketNumber: 910004, title: 'Replace sales demo tablet', teamName: 'Sales', categoryName: 'Hardware & Devices', statusName: 'Done', priority: TicketPriority.HIGH },
   { ticketNumber: 910005, title: 'Publish product awareness campaign', teamName: 'Marketing', categoryName: 'Service Request', statusName: 'Done', priority: TicketPriority.MEDIUM },
-  { ticketNumber: 910101, title: 'Add dashboard CSV export', teamName: 'System Developer', categoryName: 'Change Request', statusName: 'Todo', priority: TicketPriority.MEDIUM },
-  { ticketNumber: 910102, title: 'Investigate mobile attendance login failures', teamName: 'System Developer', categoryName: 'Incident', statusName: 'In Progress', priority: TicketPriority.HIGH },
-  { ticketNumber: 910103, title: 'Improve ticket notification copy', teamName: 'System Developer', categoryName: 'Software & Applications', statusName: 'In Review', priority: TicketPriority.LOW },
-  { ticketNumber: 910104, title: 'Schedule partner discovery workshop', teamName: 'Business Development', categoryName: 'Service Request', statusName: 'Todo', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910101, title: 'Add dashboard CSV export', teamName: 'System Developers', categoryName: 'Change Request', statusName: 'Todo', priority: TicketPriority.MEDIUM },
+  { ticketNumber: 910102, title: 'Investigate mobile attendance login failures', teamName: 'System Developers', categoryName: 'Incident', statusName: 'In Progress', priority: TicketPriority.HIGH },
+  { ticketNumber: 910103, title: 'Improve ticket notification copy', teamName: 'System Developers', categoryName: 'Software & Applications', statusName: 'In Review', priority: TicketPriority.LOW },
+  { ticketNumber: 910104, title: 'Schedule partner discovery workshop', teamName: 'Admin', categoryName: 'Service Request', statusName: 'Todo', priority: TicketPriority.MEDIUM },
   { ticketNumber: 910105, title: 'Follow up with high-value leads', teamName: 'Sales', categoryName: 'Service Request', statusName: 'In Progress', priority: TicketPriority.URGENT },
 ];
 
@@ -245,6 +422,7 @@ async function seedOrgUser(organizationId: string, seed: UserSeed): Promise<Seed
       name: seed.name,
       emailVerified: true,
       employeeCode: seed.employeeCode,
+      ...(seed.image ? { image: seed.image } : {}),
     },
   });
 
@@ -272,8 +450,20 @@ async function seedOrgUser(organizationId: string, seed: UserSeed): Promise<Seed
 
   const member = await prisma.member.upsert({
     where: { organizationId_userId: { organizationId, userId: user.id } },
-    update: { role: seed.role },
-    create: { organizationId, userId: user.id, role: seed.role },
+    update: {
+      role: seed.role,
+      jobTitle: seed.jobTitle ?? null,
+      ...(seed.bio !== undefined ? { bio: seed.bio } : {}),
+      ...(seed.onboardingRequired !== undefined ? { onboardingRequired: seed.onboardingRequired } : {}),
+    },
+    create: {
+      organizationId,
+      userId: user.id,
+      role: seed.role,
+      jobTitle: seed.jobTitle ?? null,
+      bio: seed.bio ?? null,
+      onboardingRequired: seed.onboardingRequired ?? false,
+    },
   });
 
   return { id: user.id, memberId: member.id, email: user.email };
@@ -282,11 +472,12 @@ async function seedOrgUser(organizationId: string, seed: UserSeed): Promise<Seed
 async function seedTeams(organizationId: string): Promise<Map<TeamName, string>> {
   const teams = new Map<TeamName, string>();
 
+  // First pass: ensure every team row exists with metadata.
   for (const seed of TEAM_SEEDS) {
     let team = await prisma.team.findUnique({
       where: { organizationId_name: { organizationId, name: seed.name } },
     });
-    if (!team && 'legacyName' in seed) {
+    if (!team && 'legacyName' in seed && seed.legacyName) {
       const legacyTeam = await prisma.team.findUnique({
         where: { organizationId_name: { organizationId, name: seed.legacyName } },
       });
@@ -294,13 +485,55 @@ async function seedTeams(organizationId: string): Promise<Map<TeamName, string>>
         team = await prisma.team.update({ where: { id: legacyTeam.id }, data: { name: seed.name } });
       }
     }
+    const metadata = {
+      description: seed.description,
+      welcomeMessage: seed.welcomeMessage,
+      sortOrder: seed.sortOrder,
+    };
     if (!team) {
-      team = await prisma.team.create({ data: { name: seed.name, organizationId } });
+      team = await prisma.team.create({ data: { name: seed.name, organizationId, ...metadata } });
+    } else {
+      team = await prisma.team.update({ where: { id: team.id }, data: metadata });
     }
     teams.set(seed.name, team.id);
   }
 
+  // Second pass: wire parentTeamId hierarchy.
+  for (const seed of TEAM_SEEDS) {
+    const teamId = teams.get(seed.name)!;
+    const parentTeamId = 'parentName' in seed && seed.parentName ? (teams.get(seed.parentName) ?? null) : null;
+    await prisma.team.update({
+      where: { id: teamId },
+      data: { parentTeamId },
+    });
+  }
+
   return teams;
+}
+
+async function seedOnboarding(organizationId: string): Promise<void> {
+  const defaults = buildDefaultOnboardingContent(ORG_NAME);
+  await prisma.organizationOnboarding.upsert({
+    where: { organizationId },
+    update: {},
+    create: {
+      organizationId,
+      isEnabled: defaults.isEnabled,
+      welcomeHeadline: defaults.welcomeHeadline,
+      welcomeSubheadline: defaults.welcomeSubheadline,
+      ceoMessage: defaults.ceoMessage,
+      ceoName: 'Geoplan Executive Office',
+      ceoTitle: defaults.ceoTitle,
+      companyStory: defaults.companyStory,
+      mission: defaults.mission,
+      vision: defaults.vision,
+      coreValues: defaults.coreValues as unknown as object,
+      rules: defaults.rules as unknown as object,
+      benefits: defaults.benefits as unknown as object,
+      walkthroughSteps: defaults.walkthroughSteps as unknown as object,
+      acknowledgmentText: defaults.acknowledgmentText,
+    },
+  });
 }
 
 async function seedStatusesAndCategories(organizationId: string): Promise<{
@@ -359,54 +592,119 @@ async function seedWorkSchedule(
       timezone: 'Asia/Manila',
       standardHoursPerDay: 8,
       standardHoursPerWeek: 40,
-      graceMinutes: 15,
+      graceMinutes: 5,
       lunchMinutes: 60,
       lunchIsPaid: false,
+      overtimeAfterHoursPerDay: 8,
+      nightDifferentialMultiplier: 1.1,
+      nightDifferentialStart: '22:00',
+      nightDifferentialEnd: '06:00',
     },
     create: {
       organizationId,
       timezone: 'Asia/Manila',
       standardHoursPerDay: 8,
       standardHoursPerWeek: 40,
-      graceMinutes: 15,
+      graceMinutes: 5,
       lunchMinutes: 60,
       lunchIsPaid: false,
+      overtimeAfterHoursPerDay: 8,
+      nightDifferentialMultiplier: 1.1,
+      nightDifferentialStart: '22:00',
+      nightDifferentialEnd: '06:00',
     },
   });
 
-  const shift = await prisma.shift.upsert({
+  // Migrate legacy demo shift name cleanly so existing references stay intact.
+  const officeShiftName = 'Geoplan Office Shift';
+  const legacyShift = await prisma.shift.findUnique({
     where: { organizationId_name: { organizationId, name: 'Demo Day Shift' } },
+  });
+  const existingOfficeShift = await prisma.shift.findUnique({
+    where: { organizationId_name: { organizationId, name: officeShiftName } },
+  });
+  if (legacyShift && !existingOfficeShift) {
+    await prisma.shift.update({
+      where: { id: legacyShift.id },
+      data: { name: officeShiftName },
+    });
+  }
+
+  const officeShift = await prisma.shift.upsert({
+    where: { organizationId_name: { organizationId, name: officeShiftName } },
     update: {
       startTime: '08:00',
-      endTime: '17:00',
+      endTime: '18:00',
       breakMinutes: 60,
-      graceMinutes: 15,
+      graceMinutes: 5,
       crossesMidnight: false,
       isFlexible: false,
       isActive: true,
       isArchived: false,
-      color: '#3B82F6',
+      color: '#0B4EA2',
     },
     create: {
-      name: 'Demo Day Shift',
+      name: officeShiftName,
       startTime: '08:00',
-      endTime: '17:00',
+      endTime: '18:00',
       breakMinutes: 60,
-      graceMinutes: 15,
+      graceMinutes: 5,
       crossesMidnight: false,
       isFlexible: false,
       isActive: true,
       isArchived: false,
-      color: '#3B82F6',
+      color: '#0B4EA2',
       organizationId,
     },
   });
 
-  const schedule = await prisma.weeklySchedule.upsert({
+  const fridayWfhShift = await prisma.shift.upsert({
+    where: { organizationId_name: { organizationId, name: 'Friday WFH (4 hrs)' } },
+    update: {
+      startTime: '08:00',
+      endTime: '12:00',
+      breakMinutes: 0,
+      graceMinutes: 5,
+      crossesMidnight: false,
+      isFlexible: false,
+      isActive: true,
+      isArchived: false,
+      color: '#146347',
+    },
+    create: {
+      name: 'Friday WFH (4 hrs)',
+      startTime: '08:00',
+      endTime: '12:00',
+      breakMinutes: 0,
+      graceMinutes: 5,
+      crossesMidnight: false,
+      isFlexible: false,
+      isActive: true,
+      isArchived: false,
+      color: '#146347',
+      organizationId,
+    },
+  });
+
+  const scheduleName = 'Geoplan Standard Workweek';
+  const legacySchedule = await prisma.weeklySchedule.findUnique({
     where: { organizationId_name: { organizationId, name: 'Demo Monday-Friday' } },
+  });
+  const existingSchedule = await prisma.weeklySchedule.findUnique({
+    where: { organizationId_name: { organizationId, name: scheduleName } },
+  });
+  if (legacySchedule && !existingSchedule) {
+    await prisma.weeklySchedule.update({
+      where: { id: legacySchedule.id },
+      data: { name: scheduleName },
+    });
+  }
+
+  const schedule = await prisma.weeklySchedule.upsert({
+    where: { organizationId_name: { organizationId, name: scheduleName } },
     update: { isDefault: true, isActive: true, isArchived: false },
     create: {
-      name: 'Demo Monday-Friday',
+      name: scheduleName,
       isDefault: true,
       isActive: true,
       isArchived: false,
@@ -425,23 +723,35 @@ async function seedWorkSchedule(
   ];
   for (const dayOfWeek of days) {
     const isWorkingDay = dayOfWeek !== DayOfWeek.SUNDAY && dayOfWeek !== DayOfWeek.SATURDAY;
+    const isFriday = dayOfWeek === DayOfWeek.FRIDAY;
+    const expectedSource = !isWorkingDay
+      ? null
+      : isFriday
+        ? AttendanceSource.WFH
+        : AttendanceSource.OFFICE;
+    const shiftId = !isWorkingDay
+      ? null
+      : isFriday
+        ? fridayWfhShift.id
+        : officeShift.id;
+
     await prisma.weeklyScheduleDay.upsert({
       where: {
         weeklyScheduleId_dayOfWeek: { weeklyScheduleId: schedule.id, dayOfWeek },
       },
       update: {
         isWorkingDay,
-        expectedSource: isWorkingDay ? AttendanceSource.OFFICE : null,
+        expectedSource,
         trackLateness: isWorkingDay,
-        shiftId: isWorkingDay ? shift.id : null,
+        shiftId,
       },
       create: {
         weeklyScheduleId: schedule.id,
         dayOfWeek,
         isWorkingDay,
-        expectedSource: isWorkingDay ? AttendanceSource.OFFICE : null,
+        expectedSource,
         trackLateness: isWorkingDay,
-        shiftId: isWorkingDay ? shift.id : null,
+        shiftId,
       },
     });
   }
@@ -660,6 +970,7 @@ async function seedAttendanceAndTimesheets(params: {
   for (const [teamIndex, team] of TEAM_SEEDS.entries()) {
     const members = teamMembers.get(team.name) ?? [];
     const teamTickets = ticketsByTeam.get(team.name)!;
+    if (teamTickets.completed.length === 0 && teamTickets.open.length === 0) continue;
 
     for (const [memberIndex, member] of members.entries()) {
       for (const [dayIndex, workDate] of workDates.entries()) {
@@ -824,14 +1135,16 @@ async function main(): Promise<void> {
   for (const seed of USER_SEEDS) {
     if (!seed.teamName) continue;
     const member = seededUsers.get(seed.email)!;
+    const teamId = teamIds.get(seed.teamName)!;
     await prisma.teamMember.upsert({
-      where: { teamId_userId: { teamId: teamIds.get(seed.teamName)!, userId: member.id } },
-      update: {},
-      create: { teamId: teamIds.get(seed.teamName)!, userId: member.id },
+      where: { teamId_userId: { teamId, userId: member.id } },
+      update: { isLead: seed.isLead ?? false },
+      create: { teamId, userId: member.id, isLead: seed.isLead ?? false },
     });
     teamMembers.get(seed.teamName)!.push(member);
   }
 
+  await seedOnboarding(organization.id);
   await seedWorkSchedule(organization.id, teamIds);
   await cleanupSeededProjects(organization.id);
   const workDates = previousWorkdays(WORKDAY_COUNT);

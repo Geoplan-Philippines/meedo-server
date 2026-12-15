@@ -19,6 +19,7 @@ The schema is split by domain in `prisma/schema/`. `prisma.config.ts` points at 
   | `notifications.prisma` | Notifications |
   | `audit.prisma` | The unified audit log |
   | `deployments.prisma` | Client deployments and the people deployed under them |
+  | `onboarding.prisma` | Organization staff onboarding content, rules, benefits, and walkthroughs |
   | `platform.prisma` | The platform audit log of platform-admin actions (internal API) |
 
 - An enum goes in the same file as the model that owns it.

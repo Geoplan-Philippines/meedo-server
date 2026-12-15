@@ -1,0 +1,26 @@
+model OrganizationOnboarding {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @unique @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  isEnabled                     Boolean                   @default(true) @map("is_enabled")
+  welcomeHeadline               String                    @default("Welcome to the team") @map("welcome_headline") @db.VarChar(200)
+  welcomeSubheadline            String?                   @map("welcome_subheadline") @db.VarChar(400)
+  ceoMessage                    String                    @map("ceo_message") @db.Text
+  ceoName                       String?                   @map("ceo_name") @db.VarChar(120)
+  ceoTitle                      String?                   @map("ceo_title") @db.VarChar(120)
+  companyStory                  String?                   @map("company_story") @db.Text
+  mission                       String?                   @db.Text
+  vision                        String?                   @db.Text
+  coreValues                    Json                      @default("[]") @map("core_values")
+  rules                         Json                      @default("[]")
+  benefits                      Json                      @default("[]")
+  walkthroughSteps              Json                      @default("[]") @map("walkthrough_steps")
+  acknowledgmentText            String                    @default("I have read and understood the company rules, policies, and employee benefits.") @map("acknowledgment_text") @db.VarChar(400)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@map("organization_onboardings")
+}

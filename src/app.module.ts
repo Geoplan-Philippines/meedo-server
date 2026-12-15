@@ -25,6 +25,7 @@ import { TeamsModule } from './modules/settings/teams/teams.module';
 import { MembersModule } from './modules/settings/members/members.module';
 import { AttendanceSettingsModule } from './modules/settings/attendance/attendance-settings.module';
 import { OrganizationSettingsModule } from './modules/settings/organization/organization.module';
+import { ProfileSettingsModule } from './modules/settings/profile/profile.module';
 import { TicketsModule } from './modules/tickets/tickets.module';
 import { SlaPoliciesModule } from './modules/sla/sla-policies.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
@@ -33,6 +34,7 @@ import { AuditLogModule } from './modules/audit-log/audit-log.module';
 import { DeploymentsModule } from './modules/deployments/deployments.module';
 import { DeploymentReportModule } from './modules/deployment-report/deployment-report.module';
 import { InternalModule } from './modules/internal/internal.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
 
 @Module({
   imports: [
@@ -55,6 +57,7 @@ import { InternalModule } from './modules/internal/internal.module';
     MembersModule,
     AttendanceSettingsModule,
     OrganizationSettingsModule,
+    ProfileSettingsModule,
     TicketsModule,
     SlaPoliciesModule,
     AttendanceModule,
@@ -63,6 +66,7 @@ import { InternalModule } from './modules/internal/internal.module';
     DeploymentsModule,
     DeploymentReportModule,
     InternalModule,
+    OnboardingModule,
   ],
   controllers: [AppController],
   providers: [

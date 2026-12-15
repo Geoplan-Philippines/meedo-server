@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -50,4 +51,28 @@ export class UpdateMemberDTO {
   @IsOptional()
   @IsIn(['admin', 'member'])
   role?: 'admin' | 'member';
+
+  /** Job title on the organization member; pass null or empty string to clear. */
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(120)
+  jobTitle?: string | null;
+
+  /** Whether this member is a lead of their assigned team/department. */
+  @IsOptional()
+  @IsBoolean()
+  isLead?: boolean;
+
+  /** Re-triggers member onboarding when true. */
+  @IsOptional()
+  @IsBoolean()
+  resetOnboarding?: boolean;
+
+  /** Profile photo URL (https:// or local /avatars/...); pass null or empty string to clear. */
+  @IsOptional()
+  @Transform(trimString)
+  @IsString()
+  @MaxLength(500)
+  image?: string | null;
 }
