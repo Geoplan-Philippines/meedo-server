@@ -1,6 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Resend } from 'resend';
 import { env } from '../config/env.config';
+import {
+  buildTicketReceivedEmail,
+  buildTicketReplyEmail,
+  buildTicketResolvedEmail,
+  type EmailContent,
+  type TicketEmailContext,
+  type TicketReplyEmailOptions,
+  type TicketResolvedEmailOptions,
+} from './ticket-email.templates';
 
 export interface SendInvitationEmailOptions {
   to: string;
@@ -148,6 +157,45 @@ export class MailService {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';
       this.logger.warn(`Invitation email to ${opts.to} threw: ${message}`);
+      return { sent: false, error: message };
+    }
+  }
+
+  /** Tells a client their request was filed, with the link to follow it. Never throws. */
+  async sendTicketReceivedEmail(opts: TicketEmailContext): Promise<MailResult> {
+    return this.sendTicketEmail(opts, buildTicketReceivedEmail(opts));
+  }
+
+  /** Tells a client that staff replied publicly on their ticket. Never throws. */
+  async sendTicketReplyEmail(opts: TicketReplyEmailOptions): Promise<MailResult> {
+    return this.sendTicketEmail(opts, buildTicketReplyEmail(opts));
+  }
+
+  /** Tells a client their ticket is resolved and how long they can reopen it. Never throws. */
+  async sendTicketResolvedEmail(opts: TicketResolvedEmailOptions): Promise<MailResult> {
+    return this.sendTicketEmail(opts, buildTicketResolvedEmail(opts));
+  }
+
+  private async sendTicketEmail(context: TicketEmailContext, content: EmailContent): Promise<MailResult> {
+    if (!env.RESEND_API_KEY) {
+      return { sent: false, error: 'Resend is not configured' };
+    }
+    if (!env.MAIL_FROM) {
+      return { sent: false, error: 'MAIL_FROM is not configured' };
+    }
+
+    try {
+      const { error } = await new Resend(env.RESEND_API_KEY).emails.send({
+        from: env.MAIL_FROM,
+        to: context.to,
+        ...content,
+      });
+      if (!error) return { sent: true };
+      this.logger.warn(`Client email for ticket #${context.ticketNumber} failed: ${error.message}`);
+      return { sent: false, error: error.message };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      this.logger.warn(`Client email for ticket #${context.ticketNumber} threw: ${message}`);
       return { sent: false, error: message };
     }
   }

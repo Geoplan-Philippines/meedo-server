@@ -2,6 +2,7 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TicketDepartmentAccessService } from './access/ticket-department-access.service';
 import { TicketActivityService } from './activity/ticket-activity.service';
+import { TicketClientMailService } from './external/ticket-client-mail.service';
 import { TicketCommentsService } from './comments/ticket-comments.service';
 import { TicketMentionsService } from './mentions/ticket-mentions.service';
 import { TicketsService } from './tickets.service';
@@ -18,6 +19,7 @@ describe('Ticket notifications after commit', () => {
   const access = { resolve: jest.fn(), assertTeam: jest.fn(), assertTicket: jest.fn(), where: jest.fn(), detailInclude: jest.fn() };
   const activity = { record: jest.fn() }; const notifications = { ticketEvent: jest.fn(), ticketMention: jest.fn() };
   const mentions = { resolve: jest.fn() };
+  const clientMail = { sendTicketReceived: jest.fn(), sendTicketReply: jest.fn(), sendTicketResolved: jest.fn() } as unknown as TicketClientMailService;
   let service: TicketsService; let comments: TicketCommentsService; let transactionOpen: boolean;
   beforeEach(() => {
     jest.resetAllMocks(); transactionOpen = false;
@@ -29,8 +31,8 @@ describe('Ticket notifications after commit', () => {
     notifications.ticketEvent.mockImplementation(() => { expect(transactionOpen).toBe(false); return Promise.resolve(); });
     notifications.ticketMention.mockImplementation(() => { expect(transactionOpen).toBe(false); return Promise.resolve(); });
     mentions.resolve.mockImplementation((_tx: unknown, _scope: unknown, _ticketId: string, body: string) => Promise.resolve({ body, userIds: [], viewerIds: [] }));
-    service = new TicketsService(prisma as unknown as PrismaService, activity as unknown as TicketActivityService, access as unknown as TicketDepartmentAccessService, notifications as unknown as NotificationsService);
-    comments = new TicketCommentsService(prisma as unknown as PrismaService, activity as unknown as TicketActivityService, access as unknown as TicketDepartmentAccessService, notifications as unknown as NotificationsService, mentions as unknown as TicketMentionsService);
+    service = new TicketsService(prisma as unknown as PrismaService, activity as unknown as TicketActivityService, access as unknown as TicketDepartmentAccessService, notifications as unknown as NotificationsService, clientMail);
+    comments = new TicketCommentsService(prisma as unknown as PrismaService, activity as unknown as TicketActivityService, access as unknown as TicketDepartmentAccessService, notifications as unknown as NotificationsService, mentions as unknown as TicketMentionsService, clientMail);
   });
   it('notifies new assignees after ticket creation commits', async () => {
     await service.createTicket({ title: 'Example ticket', assigneeIds: ['example-new-member'] }, scope.organizationId, scope.userId);

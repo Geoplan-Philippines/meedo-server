@@ -1,8 +1,9 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ORG_ADMIN_ROLES } from '../../common/constants/org-roles.constants';
 import { PrismaService } from '../../core/database/prisma.service';
 import { buildPaginationMeta } from '../../common/responses/paginated-api.response';
 import { NotificationEvents } from './notification-events';
-import { CreateNotification, NOTIFICATION_TYPES, NotificationType } from './notification.types';
+import { CreateNotification, ExternalTicketNotificationType, NOTIFICATION_TYPES, NotificationType } from './notification.types';
 import { ListNotificationsDTO } from './dto/list-notifications.dto';
 
 @Injectable()
@@ -108,7 +109,51 @@ export class NotificationsService {
       })));
     } catch { this.logger.warn('Mention notification failed after the comment committed.'); }
   }
+
+  /**
+   * Tell staff what a client did from the public pages, after it commits.
+   * A reply goes to the assignees, a new ticket to the desk (the team's leads plus the
+   * organization's owners and admins), and a reopened one to both. With nobody assigned,
+   * a reply goes to the desk too, so it is never missed.
+   */
+  async externalTicketEvent(ticketId: string, organizationId: string, type: ExternalTicketNotificationType) {
+    try {
+      const ticket = await this.prisma.tickets.findFirst({
+        where: { id: ticketId, organizationId },
+        select: {
+          title: true, ticketNumber: true, teamId: true, requesterName: true,
+          assignees: { select: { member: { select: { userId: true } } } },
+        },
+      });
+      if (!ticket) return;
+      const assignees = ticket.assignees.map(({ member }) => member.userId);
+      const isReplyToAssignees = type === NOTIFICATION_TYPES.externalTicketReplied && assignees.length > 0;
+      const recipients = isReplyToAssignees ? assignees : [...assignees, ...(await this.supportDesk(organizationId, ticket.teamId))];
+      const title = truncate(`${ticket.requesterName ?? 'A client'} ${EXTERNAL_TICKET_ACTIONS[type]} #${ticket.ticketNumber}`, NOTIFICATION_TITLE_MAX_LENGTH);
+      await this.createMany(recipients.map(recipientUserId => ({
+        organizationId, recipientUserId, type, title, body: ticket.title,
+        link: `/tickets/${ticketId}`, entityType: 'ticket', entityId: ticketId,
+      })));
+    } catch { this.logger.warn('Client ticket notification failed after the action committed.'); }
+  }
+
+  /** User ids of the team's leads (when there is a team) and the organization's owners and admins. */
+  private async supportDesk(organizationId: string, teamId: string | null): Promise<string[]> {
+    const [leads, admins] = await Promise.all([
+      teamId
+        ? this.prisma.teamMember.findMany({ where: { teamId, isLead: true, team: { organizationId } }, select: { userId: true } })
+        : [],
+      this.prisma.member.findMany({ where: { organizationId, role: { in: [...ORG_ADMIN_ROLES] } }, select: { userId: true } }),
+    ]);
+    return [...leads, ...admins].map(({ userId }) => userId);
+  }
 }
+
+const EXTERNAL_TICKET_ACTIONS: Record<ExternalTicketNotificationType, string> = {
+  [NOTIFICATION_TYPES.externalTicketCreated]: 'submitted',
+  [NOTIFICATION_TYPES.externalTicketReplied]: 'replied on',
+  [NOTIFICATION_TYPES.externalTicketReopened]: 'reopened',
+};
 
 /** The notifications.title column is VARCHAR(200). */
 const NOTIFICATION_TITLE_MAX_LENGTH = 200;

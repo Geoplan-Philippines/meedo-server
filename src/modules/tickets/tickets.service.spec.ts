@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { TicketsService } from './tickets.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { TicketActivityService } from './activity/ticket-activity.service';
+import { TicketClientMailService } from './external/ticket-client-mail.service';
 import { TicketDepartmentAccessService } from './access/ticket-department-access.service';
 import { TICKET_NUMBER_MAX, TICKET_NUMBER_MIN, MAX_TICKET_NUMBER_RETRIES } from './constants/ticket.constants';
 
@@ -89,6 +90,7 @@ describe('TicketsService', () => {
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: TicketActivityService, useValue: mockActivityService },
         { provide: TicketDepartmentAccessService, useValue: access },
+        { provide: TicketClientMailService, useValue: { sendTicketReceived: jest.fn(), sendTicketResolved: jest.fn() } },
       ],
     }).compile();
 

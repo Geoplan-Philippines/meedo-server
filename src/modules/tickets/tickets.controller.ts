@@ -7,7 +7,7 @@ import { CreateTicketDTO } from './dto/create-ticket.dto';
 import { UpdateTicketDTO } from './dto/update-ticket.dto';
 import { GetAllTicketsQueryDTO } from './dto/get-all-tickets-query.dto';
 import { GetTicketFacetsQueryDTO } from './dto/get-ticket-facets-query.dto';
-import { TicketDetail, TicketFacets, TicketStats, TicketWithRelations, WithSla } from './constants/ticket.constants';
+import { TicketDetail, TicketFacets, TicketResponse, TicketStats, TicketWithRelations } from './constants/ticket.constants';
 import { CurrentOrganizationId } from '../../common/decorators/current-organization-id.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
@@ -21,7 +21,7 @@ export class TicketsController {
     @Query() query: GetAllTicketsQueryDTO,
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') userId: string,
-  ): Promise<PaginatedResponse<WithSla<TicketWithRelations>>> {
+  ): Promise<PaginatedResponse<TicketResponse<TicketWithRelations>>> {
     return this.ticketsService.getAllTickets(query, organizationId, userId);
   }
 
@@ -51,7 +51,7 @@ export class TicketsController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') userId: string,
-  ): Promise<WithSla<TicketDetail>> {
+  ): Promise<TicketResponse<TicketDetail>> {
     return this.ticketsService.getTicketById(id, organizationId, userId);
   }
 
@@ -61,7 +61,7 @@ export class TicketsController {
     @Body() body: CreateTicketDTO,
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') userId: string,
-  ): Promise<WithSla<TicketWithRelations>> {
+  ): Promise<TicketResponse<TicketWithRelations>> {
     return this.ticketsService.createTicket(body, organizationId, userId);
   }
 
@@ -72,7 +72,7 @@ export class TicketsController {
     @Body() body: UpdateTicketDTO,
     @CurrentOrganizationId() organizationId: string,
     @CurrentUser('id') userId: string,
-  ): Promise<WithSla<TicketDetail>> {
+  ): Promise<TicketResponse<TicketDetail>> {
     return this.ticketsService.updateTicket(id, body, organizationId, userId);
   }
 }

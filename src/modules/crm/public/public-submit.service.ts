@@ -1,8 +1,8 @@
-import { BadRequestException, HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { FieldCollection, Prisma, SubscriberStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
-import { env } from '../../../core/config/env.config';
+import { consumePublicSubmitCap, isHoneypotFilled } from '../../../common/utils/public-submit-cap';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { generateUnsubscribeToken, normalizeEmail } from '../crm.constants';
 import { formatFieldValueErrors, parseFieldValues } from '../field-definitions/parse-field-values';
@@ -18,8 +18,8 @@ export class PublicSubmitService {
   ) {}
 
   async submitLead(organizationId: string, body: { values: Record<string, unknown>; honeypot?: string }) {
-    if (this.isHoneypot(body.honeypot)) return { id: randomUUID() };
-    await this.consumeDailyCap(organizationId);
+    if (isHoneypotFilled(body.honeypot)) return { id: randomUUID() };
+    await consumePublicSubmitCap(this.prisma, organizationId);
     const parsed = await this.parseValues(organizationId, FieldCollection.lead, body.values);
     const { columns, custom } = splitLeadValues(parsed, {});
     const lead = await this.prisma.lead.create({
@@ -40,8 +40,8 @@ export class PublicSubmitService {
   }
 
   async submitSubscriber(organizationId: string, body: { values: Record<string, unknown>; honeypot?: string }) {
-    if (this.isHoneypot(body.honeypot)) return { id: randomUUID() };
-    await this.consumeDailyCap(organizationId);
+    if (isHoneypotFilled(body.honeypot)) return { id: randomUUID() };
+    await consumePublicSubmitCap(this.prisma, organizationId);
     const parsed = await this.parseValues(organizationId, FieldCollection.subscriber, body.values);
     const { columns, custom } = splitSubscriberValues(parsed, {});
     const email = normalizeEmail(String(columns.email ?? ''));
@@ -80,26 +80,6 @@ export class PublicSubmitService {
     });
     await this.events.enqueue(organizationId, 'subscriber.created', { id: created.id, organizationId });
     return { id: created.id };
-  }
-
-  private isHoneypot(honeypot?: string): boolean {
-    return typeof honeypot === 'string' && honeypot.trim() !== '';
-  }
-
-  private async consumeDailyCap(organizationId: string): Promise<void> {
-    const day = new Date(Date.UTC(
-      new Date().getUTCFullYear(),
-      new Date().getUTCMonth(),
-      new Date().getUTCDate(),
-    ));
-    const row = await this.prisma.publicSubmitCounter.upsert({
-      where: { organizationId_day: { organizationId, day } },
-      create: { organizationId, day, count: 1 },
-      update: { count: { increment: 1 } },
-    });
-    if (row.count > env.PUBLIC_SUBMIT_DAILY_CAP) {
-      throw new HttpException('Daily submit cap reached.', HttpStatus.TOO_MANY_REQUESTS);
-    }
   }
 
   private async parseValues(

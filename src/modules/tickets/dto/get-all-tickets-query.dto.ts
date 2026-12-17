@@ -1,6 +1,6 @@
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsEnum, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
-import { TicketPriority } from '@prisma/client';
+import { TicketPriority, TicketSource } from '@prisma/client';
 
 import { PaginationQueryDTO } from 'src/common/dto/pagination-query.dto';
 import { toStringArray } from 'src/common/transforms/to-string-array.transform';
@@ -43,6 +43,11 @@ export class GetAllTicketsQueryDTO extends PaginationQueryDTO {
   @IsOptional()
   @IsUUID()
   assigneeId?: string;
+
+  /** INTERNAL (staff only) or EXTERNAL (requested by a client). Both when absent. */
+  @IsOptional()
+  @IsEnum(TicketSource)
+  source?: TicketSource;
 
   @IsOptional()
   @IsString()

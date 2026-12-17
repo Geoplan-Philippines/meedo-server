@@ -54,6 +54,7 @@ const prisma = {
   project: { findFirst: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn(), groupBy: jest.fn() },
   client: { findFirst: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn() },
   auditLog: { create: jest.fn() },
+  $executeRaw: jest.fn(),
   $transaction: jest.fn(),
 };
 
@@ -162,6 +163,8 @@ describe('Admin edits of projects and clients', () => {
         where: { id: storedProject.id },
         data: { clientId: 'client-2' },
       });
+      // The project's tickets follow it to the new client.
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(prisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           changes: { clientId: { from: 'client-1', to: 'client-2' } },

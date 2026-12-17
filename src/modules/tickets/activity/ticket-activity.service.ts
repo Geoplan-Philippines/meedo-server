@@ -4,7 +4,7 @@ import { Prisma, TicketActivityType } from '@prisma/client';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { PaginatedResponse, buildPaginationMeta } from 'src/common/responses/paginated-api.response';
 import { PaginationQueryDTO } from 'src/common/dto/pagination-query.dto';
-import { ACTIVITY_COMMENT_SELECT, ACTIVITY_INCLUDE, ActivityFeedItem, ActivityWithActor } from '../constants/ticket.constants';
+import { ACTIVITY_COMMENT_SELECT, ACTIVITY_INCLUDE, COMMENT_ACTIVITY_TYPES, ActivityFeedItem, ActivityWithActor } from '../constants/ticket.constants';
 import { TicketDepartmentAccessService } from '../access/ticket-department-access.service';
 
 type ActivityClient = Pick<Prisma.TransactionClient, 'ticketActivity'>;
@@ -75,10 +75,10 @@ export class TicketActivityService {
     return { data: await this.withComments(ticketId, activities), meta: buildPaginationMeta(total, page, limit) };
   }
 
-  /** Attaches each COMMENTED entry's comment (text and mentions), loaded in one query for the page. */
+  /** Attaches each comment entry's comment (text and mentions), loaded in one query for the page. */
   private async withComments(ticketId: string, activities: ActivityWithActor[]): Promise<ActivityFeedItem[]> {
     const commentIds = [...new Set(activities.flatMap((activity) => {
-      const commentId = activity.type === TicketActivityType.COMMENTED ? commentIdOf(activity.meta) : null;
+      const commentId = COMMENT_ACTIVITY_TYPES.includes(activity.type) ? commentIdOf(activity.meta) : null;
       return commentId ? [commentId] : [];
     }))];
     if (!commentIds.length) return activities;
@@ -89,7 +89,7 @@ export class TicketActivityService {
     });
     const byId = new Map(comments.map((comment) => [comment.id, comment]));
     return activities.map((activity) => {
-      if (activity.type !== TicketActivityType.COMMENTED) return activity;
+      if (!COMMENT_ACTIVITY_TYPES.includes(activity.type)) return activity;
       const commentId = commentIdOf(activity.meta);
       return { ...activity, comment: (commentId && byId.get(commentId)) || null };
     });

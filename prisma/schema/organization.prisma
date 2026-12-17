@@ -50,6 +50,7 @@ model Organization {
   attendanceCorrections         AttendanceCorrection[]
   platformAuditLogs             PlatformAuditLog[]
   onboarding                    OrganizationOnboarding?
+  clientIntakeLinks             ClientIntakeLink[]
 
   @@map("organizations")
 }
@@ -81,6 +82,7 @@ model Team {
   teamMembers                   TeamMember[]
   invitations                   Invitation[]
   tickets                       Tickets[]
+  clientIntakeLinks             ClientIntakeLink[]
   scheduleAssignment            TeamScheduleAssignment?
 
   @@map("teams")
@@ -143,6 +145,7 @@ model Member {
   voidedAttendanceEvents        AttendanceEvent[]         @relation("AttendanceEventVoidedBy")
   requestedAttendanceCorrections AttendanceCorrection[]   @relation("AttendanceCorrectionRequestedBy")
   decidedAttendanceCorrections  AttendanceCorrection[]    @relation("AttendanceCorrectionDecidedBy")
+  clientIntakeLinks             ClientIntakeLink[]
 
   @@unique([organizationId, userId])
   @@index([organizationId])

@@ -1,8 +1,11 @@
-import { Prisma, TicketPriority, TicketStatusCategory } from "@prisma/client";
+import { Prisma, TicketActivityType, TicketPriority, TicketStatusCategory } from "@prisma/client";
 import type { TicketSla } from "../../sla/sla-state";
 
 /** A ticket response with its SLA state, calculated on read; null when no policy applies. */
 export type WithSla<T> = T & { sla: TicketSla | null };
+
+/** A ticket as the API returns it. `trackingUrl` is null on internal tickets and on revoked links. */
+export type TicketResponse<T> = WithSla<T> & { trackingUrl: string | null };
 
 export const TICKET_NUMBER_MIN = 100000;
 export const TICKET_NUMBER_MAX = 999999;
@@ -11,6 +14,8 @@ export const MAX_TICKET_NUMBER_RETRIES = 5;
 export const TICKET_TITLE_MAX_LENGTH = 200;
 export const TICKET_DESCRIPTION_MAX_LENGTH = 5000;
 export const TICKET_COMMENT_MAX_LENGTH = 5000;
+export const REQUESTER_NAME_MAX_LENGTH = 150;
+export const REQUESTER_EMAIL_MAX_LENGTH = 255;
 
 /** Shared shape for exposing a related user on tickets/comments/activity. */
 export const TICKET_USER_SELECT = {
@@ -35,6 +40,8 @@ export const TICKET_INCLUDE = {
       client: { select: { customerName: true, displayName: true } },
     },
   },
+  // The project's client when the project has one (kept in step), else the client picked directly.
+  client: { select: { id: true, customerName: true, displayName: true } },
   team: true,
   assignees: {
     include: {
@@ -116,16 +123,23 @@ export const ACTIVITY_INCLUDE = {
 
 export type ActivityWithActor = Prisma.TicketActivityGetPayload<{ include: typeof ACTIVITY_INCLUDE }>;
 
-/** The comment a COMMENTED entry points at, so the feed can show its text and mentions. */
+/** The comment a COMMENTED or CLIENT_REPLIED entry points at, so the feed can show its text and mentions. */
 export const ACTIVITY_COMMENT_SELECT = {
   id: true,
   body: true,
+  visibility: true,
   mentions: COMMENT_MENTIONS_INCLUDE,
 } satisfies Prisma.TicketCommentSelect;
 
 export type ActivityComment = Prisma.TicketCommentGetPayload<{ select: typeof ACTIVITY_COMMENT_SELECT }>;
 
-/** An activity entry; COMMENTED entries carry their comment, or null once it is gone. */
+/** Activity entries that point at a comment through `meta.commentId`. */
+export const COMMENT_ACTIVITY_TYPES: readonly TicketActivityType[] = [
+  TicketActivityType.COMMENTED,
+  TicketActivityType.CLIENT_REPLIED,
+];
+
+/** An activity entry; COMMENTED and CLIENT_REPLIED entries carry their comment, or null once it is gone. */
 export type ActivityFeedItem = ActivityWithActor & { comment?: ActivityComment | null };
 
 export const TICKET_SORTABLE_FIELDS = ['title', 'priority', 'dueDate', 'createdAt', 'ticketNumber', 'board'] as const;

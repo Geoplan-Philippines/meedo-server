@@ -230,6 +230,7 @@ export class ProjectsService {
 
       await this.prisma.$transaction(async (tx) => {
         await tx.project.update({ where: { id }, data });
+        if (changes.clientId) await moveProjectTickets(tx, id, changes.clientId.to as string | null);
         await recordMaintenanceAudit(tx, {
           organizationId,
           entityType: 'project',
@@ -423,6 +424,18 @@ export class ProjectsService {
   private fetchApptivoWorkOrders(): Promise<WorkOrder[]> {
     return fetchApptivoPages<WorkOrder>(env.APPTIVO_API_RESOURCE, 'work orders', this.logger);
   }
+}
+
+/**
+ * Keeps `tickets.client_id` equal to the project's client. When the client is removed,
+ * tickets a client requested keep theirs. Raw SQL leaves `updated_at` alone, so moving
+ * a project doesn't reorder the ticket board.
+ */
+async function moveProjectTickets(tx: Prisma.TransactionClient, projectId: string, clientId: string | null): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE tickets SET client_id = ${clientId}
+    WHERE project_id = ${projectId} AND (${clientId}::text IS NOT NULL OR source = 'INTERNAL')
+  `;
 }
 
 const PROJECT_SYNC_SELECT = {
