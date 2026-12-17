@@ -39,6 +39,7 @@ model TicketStatus {
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   tickets                       Tickets[]
+  clientIntakeLinks             ClientIntakeLink[]
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
@@ -47,6 +48,13 @@ model TicketStatus {
   @@index([organizationId])
   @@index([category])
   @@map("ticket_status")
+}
+
+// INTERNAL tickets belong to staff only. EXTERNAL tickets have a client requester who
+// follows them through the public tracking link.
+enum TicketSource {
+  INTERNAL
+  EXTERNAL
 }
 
 model Tickets {
@@ -58,15 +66,20 @@ model Tickets {
   description                   String?
   priority                      TicketPriority            @default(MEDIUM)
   isArchived                    Boolean                   @default(false) @map("is_archived")
+  source                        TicketSource              @default(INTERNAL)
 
   organizationId                String                    @map("organization_id")
   teamId                        String?                   @map("team_id")
   projectId                     String?                   @map("project_id")
+  // The project's client when the project has one, else the client picked directly,
+  // so a client-level ticket without a project still keeps its client.
+  clientId                      String?                   @map("client_id")
   categoryId                    String?                   @map("category_id")
   ticketStatusId                String?                   @map("ticket_status_id")
 
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project                       Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client                        Client?                   @relation(fields: [clientId], references: [id], onDelete: SetNull)
   team                          Team?                     @relation(fields: [teamId], references: [id], onDelete: SetNull)
   createdById                   String?                   @map("created_by_id")
   createdBy                     User?                     @relation("TicketCreator", fields: [createdById], references: [id], onDelete: SetNull)
@@ -80,6 +93,13 @@ model Tickets {
   ticketStatus                  TicketStatus?             @relation(fields: [ticketStatusId], references: [id], onDelete: SetNull)
   category                      TicketCategory?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
+  // EXTERNAL tickets only: who asked, and the secret in their public tracking URL.
+  requesterName                 String?                   @map("requester_name") @db.VarChar(150)
+  requesterEmail                String?                   @map("requester_email") @db.VarChar(255)
+  trackingToken                 String?                   @unique @map("tracking_token")
+  trackingRevokedAt             DateTime?                 @map("tracking_revoked_at")
+
+  // INTERNAL: first assignment to an employee. EXTERNAL: first public staff reply.
   firstRespondedAt              DateTime?                 @map("first_responded_at")
   resolvedAt                    DateTime?                 @map("resolved_at")
   dueDate                       DateTime?                 @map("due_date")
@@ -95,6 +115,8 @@ model Tickets {
   @@index([teamId])
   @@index([isArchived])
   @@index([organizationId, isArchived, createdAt])
+  @@index([organizationId, source])
+  @@index([clientId])
   @@unique([organizationId, ticketNumber])
   @@map("tickets")
 }
@@ -170,6 +192,14 @@ enum TicketActivityType {
   COMMENTED
   ARCHIVED
   RESTORED
+  CLIENT_REPLIED
+  CLIENT_REOPENED
+}
+
+// PUBLIC comments are shown to the client on the tracking page; INTERNAL ones never are.
+enum TicketCommentVisibility {
+  INTERNAL
+  PUBLIC
 }
 
 model TicketComment {
@@ -186,6 +216,13 @@ model TicketComment {
   parent                        TicketComment?            @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
   replies                       TicketComment[]           @relation("CommentReplies")
 
+  visibility                    TicketCommentVisibility   @default(INTERNAL)
+  // Set only on comments the client wrote from the public tracking page (no author member).
+  externalAuthorName            String?                   @map("external_author_name") @db.VarChar(150)
+  externalAuthorEmail           String?                   @map("external_author_email") @db.VarChar(255)
+  // Uploaded files: [{ url, name, mimeType, bytes, resourceType }].
+  attachments                   Json?
+
   // Mentions are stored in the body as "@[Name](userId)"; these rows record who was mentioned.
   body                          String
   mentions                      TicketCommentMention[]
@@ -194,6 +231,7 @@ model TicketComment {
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
 
   @@index([ticketId])
+  @@index([ticketId, visibility])
   @@index([authorMemberId])
   @@index([parentId])
   @@map("ticket_comments")
@@ -242,4 +280,42 @@ enum TicketPriority {
   MEDIUM
   HIGH
   URGENT
+}
+
+// A public support URL for one client. Anyone with the token can file a ticket for that
+// client: for any of its active projects, or only for `project` when one is set.
+model ClientIntakeLink {
+  id                            String                    @id @default(uuid())
+
+  organizationId                String                    @map("organization_id")
+  organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  clientId                      String                    @map("client_id")
+  client                        Client                    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  projectId                     String?                   @map("project_id")
+  project                       Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  defaultTeamId                 String?                   @map("default_team_id")
+  defaultTeam                   Team?                     @relation(fields: [defaultTeamId], references: [id], onDelete: SetNull)
+
+  defaultStatusId               String?                   @map("default_status_id")
+  defaultStatus                 TicketStatus?             @relation(fields: [defaultStatusId], references: [id], onDelete: SetNull)
+
+  token                         String                    @unique
+  label                         String                    @db.VarChar(150)
+  isEnabled                     Boolean                   @default(true) @map("is_enabled")
+  // Lowercase domains without "@". Empty means any valid email may submit.
+  allowedEmailDomains           String[]                  @default([]) @map("allowed_email_domains")
+
+  createdByMemberId             String?                   @map("created_by_member_id")
+  createdBy                     Member?                   @relation(fields: [createdByMemberId], references: [id], onDelete: SetNull)
+
+  createdAt                     DateTime                  @default(now()) @map("created_at")
+  updatedAt                     DateTime                  @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@index([clientId])
+  @@index([projectId])
+  @@map("client_intake_links")
 }
