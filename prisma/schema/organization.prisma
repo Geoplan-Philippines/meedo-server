@@ -118,7 +118,7 @@ model Member {
   role                          String                    @default("member")
   jobTitle                      String?                   @map("job_title") @db.VarChar(120)
   bio                           String?                   @db.Text
-  onboardingRequired            Boolean                   @default(false) @map("onboarding_required")
+  onboardingRequired            Boolean                   @default(true) @map("onboarding_required")
   onboardingCompletedAt         DateTime?                 @map("onboarding_completed_at")
   onboardingDismissedAt         DateTime?                 @map("onboarding_dismissed_at")
 
