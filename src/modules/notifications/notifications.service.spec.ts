@@ -9,7 +9,7 @@ describe('NotificationsService recipient isolation and best-effort delivery', ()
   const input = { organizationId: 'example-org', recipientUserId: 'example-recipient', actorUserId: 'example-actor', type: NOTIFICATION_TYPES.projectMemberAdded, title: 'Example project', body: 'Example body', link: '/notifications', entityType: 'project', entityId: 'example-project' };
   const row = { ...input, id: 'example-notification', readAt: null, createdAt: new Date() };
   const prisma = {
-    member: { findUnique: jest.fn() },
+    member: { findUnique: jest.fn(), findMany: jest.fn() }, teamMember: { findMany: jest.fn() },
     notification: { create: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), count: jest.fn(), updateMany: jest.fn() },
     tickets: { findFirst: jest.fn() }, ticketActivity: { findFirst: jest.fn() },
     user: { findUnique: jest.fn() },
@@ -118,6 +118,45 @@ describe('NotificationsService recipient isolation and best-effort delivery', ()
     it('never throws, even when the lookup fails', async () => {
       prisma.tickets.findFirst.mockRejectedValue(new Error('Invented database failure'));
       await expect(service.ticketMention('example-ticket', input.organizationId, input.actorUserId, ['example-recipient'], 'hi')).resolves.toBeUndefined();
+    });
+  });
+  describe('externalTicketEvent', () => {
+    const recipientsOf = () => (prisma.notification.create.mock.calls as { data: { recipientUserId: string } }[][]).map(call => call[0].data.recipientUserId).sort();
+    const ticket = (userIds: string[], teamId: string | null = 'example-team') => ({
+      title: 'Example ticket', ticketNumber: 123456, teamId, requesterName: 'Ana Cruz', assignees: userIds.map(userId => ({ member: { userId } })),
+    });
+    beforeEach(() => {
+      prisma.teamMember.findMany.mockResolvedValue([{ userId: 'lead' }, { userId: 'admin' }]);
+      prisma.member.findMany.mockResolvedValue([{ userId: 'admin' }, { userId: 'owner' }]);
+    });
+    it('sends a new ticket to the team leads and the owners and admins, once each', async () => {
+      prisma.tickets.findFirst.mockResolvedValue(ticket([]));
+      await service.externalTicketEvent('example-ticket', input.organizationId, NOTIFICATION_TYPES.externalTicketCreated);
+      expect(recipientsOf()).toEqual(['admin', 'lead', 'owner']);
+      expect(prisma.teamMember.findMany).toHaveBeenCalledWith({ where: { teamId: 'example-team', isLead: true, team: { organizationId: input.organizationId } }, select: { userId: true } });
+      expect(prisma.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ type: 'external_ticket_created', title: 'Ana Cruz submitted #123456', body: 'Example ticket', link: '/tickets/example-ticket' }) as unknown });
+    });
+    it('sends a ticket without a team to owners and admins only', async () => {
+      prisma.tickets.findFirst.mockResolvedValue(ticket([], null));
+      await service.externalTicketEvent('example-ticket', input.organizationId, NOTIFICATION_TYPES.externalTicketCreated);
+      expect(recipientsOf()).toEqual(['admin', 'owner']);
+      expect(prisma.teamMember.findMany).not.toHaveBeenCalled();
+    });
+    it('sends a reply to the assignees, or to the desk when nobody is assigned', async () => {
+      prisma.tickets.findFirst.mockResolvedValue(ticket(['assignee']));
+      await service.externalTicketEvent('example-ticket', input.organizationId, NOTIFICATION_TYPES.externalTicketReplied);
+      expect(recipientsOf()).toEqual(['assignee']);
+      prisma.notification.create.mockClear();
+      prisma.tickets.findFirst.mockResolvedValue(ticket([]));
+      await service.externalTicketEvent('example-ticket', input.organizationId, NOTIFICATION_TYPES.externalTicketReplied);
+      expect(recipientsOf()).toEqual(['admin', 'lead', 'owner']);
+    });
+    it('sends a reopened ticket to the assignees and the desk, and never throws', async () => {
+      prisma.tickets.findFirst.mockResolvedValue(ticket(['assignee']));
+      await service.externalTicketEvent('example-ticket', input.organizationId, NOTIFICATION_TYPES.externalTicketReopened);
+      expect(recipientsOf()).toEqual(['admin', 'assignee', 'lead', 'owner']);
+      prisma.tickets.findFirst.mockRejectedValue(new Error('Invented database failure'));
+      await expect(service.externalTicketEvent('example-ticket', input.organizationId, NOTIFICATION_TYPES.externalTicketReopened)).resolves.toBeUndefined();
     });
   });
 });

@@ -20,6 +20,12 @@ the comment commits. Mentioned people are left out of the generic
 Editing a comment notifies only people newly mentioned. A self-mention sends
 nothing, because the service skips the actor.
 
+Client actions on the public support and tracking pages go through
+`NotificationsService.externalTicketEvent`. A new ticket (`external_ticket_created`)
+goes to the team's leads and the organization's owners and admins; a reply
+(`external_ticket_replied`) goes to the assignees, or to that same group when
+nobody is assigned; a reopened ticket (`external_ticket_reopened`) goes to both.
+
 The gateway shares the API port and `CORS_ALLOWED_ORIGINS` (comma-separated exact
 origins, credentials enabled, no wildcard). The server resolves Better Auth from
 handshake cookies and chooses `user:<authenticated user id>` itself. It also joins
