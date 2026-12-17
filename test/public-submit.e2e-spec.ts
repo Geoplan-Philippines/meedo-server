@@ -14,6 +14,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 
 import { ResponseInteceptor } from '../src/common/interceptors/response.interceptors';
+import { corsOptionsFor } from '../src/core/config/cors.config';
 import { PrismaService } from '../src/core/database/prisma.service';
 import { LEAD_SYSTEM_FIELDS, SUBSCRIBER_SYSTEM_FIELDS } from '../src/modules/crm/field-definitions/system-fields';
 import { CrmEventsService } from '../src/modules/crm/integration/crm-events.service';
@@ -46,20 +47,7 @@ const leadBody = {
 function applyPublicApi(app: INestApplication) {
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
-  app.enableCors((req, callback) => {
-    const path = `${req.originalUrl ?? ''} ${req.url ?? ''} ${req.path ?? ''}`;
-    const isPublicApi = path.includes('/public/');
-    if (isPublicApi) {
-      callback(null, {
-        origin: '*',
-        methods: ['POST', 'OPTIONS'],
-        allowedHeaders: ['Content-Type', 'x-integration-key'],
-        credentials: false,
-      });
-      return;
-    }
-    callback(null, { origin: ['http://localhost:4200'], credentials: true });
-  });
+  app.enableCors((req, callback) => callback(null, corsOptionsFor(req)));
 }
 
 describe('Public submit (e2e)', () => {

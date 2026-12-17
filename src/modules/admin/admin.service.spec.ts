@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException, Unauthorized
 import { Test, TestingModule } from '@nestjs/testing';
 import { AdminService } from './admin.service';
 import { MailService } from '../../core/mail/mail.service';
+import { CloudinaryService } from '../../shared/cloudinary/cloudinary.service';
 import { auth } from '../../core/auth/auth';
 
 jest.mock('../../core/auth/auth', () => ({
@@ -28,6 +29,10 @@ jest.mock('resend', () => ({
 const mockPrisma = {
   user: { delete: jest.fn(), update: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn() },
   team: { findFirst: jest.fn() },
+  teamMember: { findFirst: jest.fn(), deleteMany: jest.fn(), create: jest.fn(), update: jest.fn() },
+  member: { findFirst: jest.fn(), update: jest.fn() },
+  employeeScheduleAssignment: { findUnique: jest.fn(), deleteMany: jest.fn(), upsert: jest.fn() },
+  weeklySchedule: { findFirst: jest.fn() },
   organization: { findUnique: jest.fn() },
   invitation: {
     create: jest.fn(),
@@ -38,6 +43,7 @@ const mockPrisma = {
     updateMany: jest.fn(),
   },
   account: { findFirst: jest.fn() },
+  $transaction: jest.fn(),
 };
 
 jest.mock('../../core/database/prisma.client', () => ({
@@ -102,6 +108,10 @@ const mockMailService = {
   sendInvitationEmail: jest.fn(),
 };
 
+const mockCloudinaryService = {
+  uploadImage: jest.fn(),
+};
+
 // Helpers to avoid jest.mocked() which is unreliable in Bun's test runner.
 const mockSignUpEmail = () => auth.api.signUpEmail as unknown as jest.Mock;
 const mockAddMember = () => (auth.api as any).addMember as jest.Mock;
@@ -114,6 +124,7 @@ describe('AdminService', () => {
       providers: [
         AdminService,
         { provide: MailService, useValue: mockMailService },
+        { provide: CloudinaryService, useValue: mockCloudinaryService },
       ],
     }).compile();
 
@@ -131,7 +142,18 @@ describe('AdminService', () => {
     mockPrisma.user.findFirst.mockResolvedValue(null);
     mockPrisma.user.findUnique.mockResolvedValue({ name: 'Admin User' });
     mockPrisma.team.findFirst.mockResolvedValue({ id: 'team-uuid-1' });
+    mockPrisma.teamMember.findFirst.mockResolvedValue(null);
+    mockPrisma.teamMember.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.teamMember.create.mockResolvedValue({ id: 'tm-1', teamId: 'team-uuid-1', userId: 'user-uuid-1', isLead: false });
+    mockPrisma.teamMember.update.mockResolvedValue({ id: 'tm-1', isLead: true });
+    mockPrisma.member.findFirst.mockResolvedValue(null);
+    mockPrisma.member.update.mockResolvedValue(mockMember);
+    mockPrisma.employeeScheduleAssignment.findUnique.mockResolvedValue(null);
+    mockPrisma.employeeScheduleAssignment.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.employeeScheduleAssignment.upsert.mockResolvedValue({ weeklyScheduleId: 'sched-1' });
+    mockPrisma.weeklySchedule.findFirst.mockResolvedValue({ id: 'sched-1' });
     mockPrisma.organization.findUnique.mockResolvedValue({ name: 'Geoplan PH' });
+    mockPrisma.$transaction.mockImplementation((fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma));
     mockPrisma.invitation.create.mockResolvedValue(mockInvitation);
     mockPrisma.invitation.updateMany.mockResolvedValue({ count: 0 });
     mockPrisma.invitation.update.mockResolvedValue({ ...mockInvitation, status: 'canceled' });
@@ -345,7 +367,23 @@ describe('AdminService', () => {
 
       expect(mockPrisma.invitation.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ teamId: 'team-uuid-1' }),
+          data: expect.objectContaining({ teamId: 'team-uuid-1', jobTitle: null }),
+        }),
+      );
+    });
+
+    it('persists jobTitle when provided and normalizes empty string to null', async () => {
+      await service.inviteMember({ ...dto, jobTitle: 'GIS Analyst' }, orgId, inviterId);
+      expect(mockPrisma.invitation.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ jobTitle: 'GIS Analyst' }),
+        }),
+      );
+
+      await service.inviteMember({ ...dto, jobTitle: '' }, orgId, inviterId);
+      expect(mockPrisma.invitation.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ jobTitle: null }),
         }),
       );
     });
@@ -462,6 +500,241 @@ describe('AdminService', () => {
     });
   });
 
+  describe('getInvitationPreview', () => {
+    it('returns jobTitle and teamName alongside invitation preview fields', async () => {
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      mockPrisma.invitation.findUnique.mockResolvedValue({
+        email: 'newuser@example.com',
+        role: 'member',
+        jobTitle: 'Field Engineer',
+        status: 'pending',
+        expiresAt,
+        user: { name: 'Admin User' },
+        organization: { name: 'Geoplan PH' },
+        team: { name: 'Engineering' },
+      });
+
+      const result = await service.getInvitationPreview('invite-uuid-1');
+
+      expect(result).toEqual({
+        email: 'newuser@example.com',
+        role: 'member',
+        jobTitle: 'Field Engineer',
+        teamName: 'Engineering',
+        expiresAt,
+        inviterName: 'Admin User',
+        organizationName: 'Geoplan PH',
+      });
+    });
+
+    it('returns null jobTitle and teamName when invitation has neither', async () => {
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      mockPrisma.invitation.findUnique.mockResolvedValue({
+        email: 'newuser@example.com',
+        role: null,
+        jobTitle: null,
+        status: 'pending',
+        expiresAt,
+        user: null,
+        organization: { name: 'Geoplan PH' },
+        team: null,
+      });
+
+      const result = await service.getInvitationPreview('invite-uuid-1');
+
+      expect(result.jobTitle).toBeNull();
+      expect(result.teamName).toBeNull();
+      expect(result.role).toBe('member');
+    });
+  });
+
+  describe('getMember', () => {
+    it('returns profile, onboarding fields, and team lead flag', async () => {
+      const completedAt = new Date('2026-06-01T00:00:00Z');
+      mockPrisma.member.findFirst.mockResolvedValue({
+        ...mockMember,
+        jobTitle: 'Lead Surveyor',
+        bio: 'Field operations',
+        onboardingRequired: false,
+        onboardingCompletedAt: completedAt,
+        onboardingDismissedAt: null,
+        user: {
+          id: 'user-uuid-1',
+          name: 'Ada',
+          email: 'ada@geoplan.ph',
+          employeeCode: 'EMP-10',
+          biometricsId: null,
+        },
+      });
+      mockPrisma.teamMember.findFirst.mockResolvedValue({
+        teamId: 'team-uuid-1',
+        isLead: true,
+        team: { id: 'team-uuid-1', name: 'Survey' },
+      });
+
+      const result = await service.getMember('member-uuid-1', 'org-uuid-1');
+
+      expect(result).toMatchObject({
+        jobTitle: 'Lead Surveyor',
+        bio: 'Field operations',
+        onboardingRequired: false,
+        onboardingCompletedAt: completedAt,
+        onboardingDismissedAt: null,
+        teamId: 'team-uuid-1',
+        team: { id: 'team-uuid-1', name: 'Survey' },
+        isLead: true,
+        weeklyScheduleId: null,
+      });
+    });
+
+    it('defaults isLead to false when member has no team', async () => {
+      mockPrisma.member.findFirst.mockResolvedValue({
+        ...mockMember,
+        jobTitle: null,
+        bio: null,
+        onboardingRequired: true,
+        onboardingCompletedAt: null,
+        onboardingDismissedAt: null,
+        user: {
+          id: 'user-uuid-1',
+          name: 'Ada',
+          email: 'ada@geoplan.ph',
+          employeeCode: null,
+          biometricsId: null,
+        },
+      });
+      mockPrisma.teamMember.findFirst.mockResolvedValue(null);
+
+      const result = await service.getMember('member-uuid-1', 'org-uuid-1');
+
+      expect(result.isLead).toBe(false);
+      expect(result.teamId).toBeNull();
+    });
+  });
+
+  describe('updateMember', () => {
+    const existingMember = {
+      id: 'member-uuid-1',
+      organizationId: 'org-uuid-1',
+      userId: 'user-uuid-1',
+      role: 'member',
+      jobTitle: 'Analyst',
+      bio: null,
+      onboardingRequired: false,
+      onboardingCompletedAt: new Date('2026-05-01T00:00:00Z'),
+      onboardingDismissedAt: null,
+      createdAt: new Date(),
+      user: {
+        id: 'user-uuid-1',
+        name: 'Ada',
+        email: 'ada@geoplan.ph',
+        employeeCode: 'EMP-10',
+        biometricsId: null,
+      },
+    };
+
+    beforeEach(() => {
+      mockPrisma.member.findFirst.mockResolvedValue(existingMember);
+    });
+
+    it('updates jobTitle and resets onboarding when resetOnboarding is true', async () => {
+      await service.updateMember(
+        'member-uuid-1',
+        { jobTitle: '  Senior Analyst  ', resetOnboarding: true },
+        'org-uuid-1',
+        'admin-uuid-1',
+      );
+
+      expect(mockPrisma.member.update).toHaveBeenCalledWith({
+        where: { id: 'member-uuid-1' },
+        data: {
+          jobTitle: 'Senior Analyst',
+          onboardingRequired: true,
+          onboardingCompletedAt: null,
+          onboardingDismissedAt: null,
+        },
+      });
+    });
+
+    it('normalizes empty string jobTitle to null', async () => {
+      await service.updateMember(
+        'member-uuid-1',
+        { jobTitle: '   ' },
+        'org-uuid-1',
+        'admin-uuid-1',
+      );
+
+      expect(mockPrisma.member.update).toHaveBeenCalledWith({
+        where: { id: 'member-uuid-1' },
+        data: { jobTitle: null },
+      });
+    });
+
+    it('sets isLead on newly assigned teamMember when teamId is provided', async () => {
+      await service.updateMember(
+        'member-uuid-1',
+        { teamId: 'team-uuid-1', isLead: true },
+        'org-uuid-1',
+        'admin-uuid-1',
+      );
+
+      expect(mockPrisma.teamMember.create).toHaveBeenCalledWith({
+        data: {
+          userId: 'user-uuid-1',
+          teamId: 'team-uuid-1',
+          isLead: true,
+        },
+      });
+    });
+
+    it('defaults isLead to false when changing team without passing isLead', async () => {
+      await service.updateMember(
+        'member-uuid-1',
+        { teamId: 'team-uuid-1' },
+        'org-uuid-1',
+        'admin-uuid-1',
+      );
+
+      expect(mockPrisma.teamMember.create).toHaveBeenCalledWith({
+        data: {
+          userId: 'user-uuid-1',
+          teamId: 'team-uuid-1',
+          isLead: false,
+        },
+      });
+    });
+
+    it('updates existing teamMember isLead when teamId is omitted', async () => {
+      mockPrisma.teamMember.findFirst.mockResolvedValueOnce({ id: 'tm-existing' });
+
+      await service.updateMember(
+        'member-uuid-1',
+        { isLead: true },
+        'org-uuid-1',
+        'admin-uuid-1',
+      );
+
+      expect(mockPrisma.teamMember.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.teamMember.update).toHaveBeenCalledWith({
+        where: { id: 'tm-existing' },
+        data: { isLead: true },
+      });
+    });
+
+    it('does nothing for isLead when teamId is omitted and member has no team', async () => {
+      mockPrisma.teamMember.findFirst.mockResolvedValueOnce(null);
+
+      await service.updateMember(
+        'member-uuid-1',
+        { isLead: true },
+        'org-uuid-1',
+        'admin-uuid-1',
+      );
+
+      expect(mockPrisma.teamMember.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('setPassword', () => {
     // Cast through any since setPassword is typed on better-auth's API but the
     // mock factory replaces it with a jest.fn() at runtime.
@@ -484,6 +757,33 @@ describe('AdminService', () => {
       await expect(service.setPassword({ newPassword: 'NewPass123!' }, {} as never)).rejects.toThrow(
         UnauthorizedException,
       );
+    });
+  });
+
+  describe('uploadMemberPhoto', () => {
+    it('uploads a member photo to Cloudinary under the org avatars folder', async () => {
+      mockPrisma.member.findFirst.mockResolvedValue({ id: 'member-uuid-1' });
+      mockCloudinaryService.uploadImage.mockResolvedValue({
+        secure_url: 'https://res.cloudinary.com/demo/image/upload/v1/meedo-v3/avatars/org-uuid-1/ada.jpg',
+      });
+      const fakeFile = { mimetype: 'image/jpeg', buffer: Buffer.from('img') } as Express.Multer.File;
+
+      const result = await service.uploadMemberPhoto('member-uuid-1', fakeFile, 'org-uuid-1');
+
+      expect(mockCloudinaryService.uploadImage).toHaveBeenCalledWith(fakeFile, 'meedo-v3/avatars/org-uuid-1');
+      expect(result).toEqual({
+        url: 'https://res.cloudinary.com/demo/image/upload/v1/meedo-v3/avatars/org-uuid-1/ada.jpg',
+      });
+    });
+
+    it('throws NotFoundException when the member is outside the active organization', async () => {
+      mockPrisma.member.findFirst.mockResolvedValue(null);
+      const fakeFile = { mimetype: 'image/jpeg', buffer: Buffer.from('img') } as Express.Multer.File;
+
+      await expect(
+        service.uploadMemberPhoto('member-other', fakeFile, 'org-uuid-1'),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockCloudinaryService.uploadImage).not.toHaveBeenCalled();
     });
   });
 });

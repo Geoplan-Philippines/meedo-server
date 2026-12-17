@@ -1,8 +1,7 @@
-import { BadRequestException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
-import { Prisma, TicketActivityType, TicketPriority } from '@prisma/client';
-import { randomInt } from 'node:crypto';
+import { Prisma, TicketActivityType, TicketPriority, TicketSource, TicketStatusCategory } from '@prisma/client';
 
 import { PrismaService } from '../../core/database/prisma.service';
 import { PaginatedResponse, buildPaginationMeta } from 'src/common/responses/paginated-api.response';
@@ -12,25 +11,28 @@ import { GetAllTicketsQueryDTO } from './dto/get-all-tickets-query.dto';
 import { GetTicketFacetsQueryDTO } from './dto/get-ticket-facets-query.dto';
 import { TicketActivityService } from './activity/ticket-activity.service';
 import {
-  MAX_TICKET_NUMBER_RETRIES,
   TICKET_INCLUDE,
-  TICKET_TITLE_MAX_LENGTH,
-  TICKET_NUMBER_MAX,
-  TICKET_NUMBER_MIN,
   TICKET_SORTABLE_FIELDS,
   TICKET_VIEW_CATEGORIES,
   TicketDetail,
   TicketFacets,
+  TicketResponse,
   TicketSortField,
   TicketStats,
   TicketView,
   TicketWithRelations,
-  WithSla,
   serializeTicketDetail,
 } from './constants/ticket.constants';
 import { TicketDepartmentAccessService, TicketDepartmentScope } from './access/ticket-department-access.service';
 import { assertProjectAssignable } from '../maintenance/projects/utils/assert-project-assignable';
-import { applyTitlePrefix } from './utils/ticket-title-prefix';
+import {
+  createWithTicketNumber,
+  organizationTitlePrefixes,
+  prefixedTicketTitle,
+  titleForNewTicket,
+} from './utils/ticket-creation';
+import { activeTrackingUrl, generatePublicToken } from './external/client-links';
+import { TicketClientMailService } from './external/ticket-client-mail.service';
 import {
   ACTIVE_SLA_POLICY_WHERE,
   SLA_POLICY_RULE_SELECT,
@@ -38,6 +40,15 @@ import {
   SlaTicketFields,
   computeTicketSla,
 } from '../sla/sla-state';
+
+/** The columns only an EXTERNAL ticket fills. */
+type ClientRequester = Pick<Prisma.TicketsCreateInput, 'source' | 'requesterName' | 'requesterEmail' | 'trackingToken'>;
+
+/** What a loaded ticket needs to become a response. */
+type TicketResponseFields = SlaTicketFields & {
+  trackingToken: string | null;
+  trackingRevokedAt: Date | null;
+};
 
 @Injectable()
 export class TicketsService {
@@ -47,15 +58,16 @@ export class TicketsService {
     private activity: TicketActivityService,
     private access: TicketDepartmentAccessService,
     private notifications: NotificationsService,
+    private clientMail: TicketClientMailService,
   ) {}
 
   async getAllTickets(
     query: GetAllTicketsQueryDTO,
     organizationId: string,
     userId?: string,
-  ): Promise<PaginatedResponse<WithSla<TicketWithRelations>>> {
+  ): Promise<PaginatedResponse<TicketResponse<TicketWithRelations>>> {
     const scope = await this.access.resolve(organizationId, userId);
-    const { page, limit, ticketStatusId, priority, teamId, categoryId, assigneeId, projectId, search, includeArchived, view } = query;
+    const { page, limit, ticketStatusId, priority, teamId, categoryId, assigneeId, projectId, source, search, includeArchived, view } = query;
     if (!scope.isAdmin) await this.assertMemberProject(projectId, organizationId, scope.userId);
 
     const orderBy = this.buildOrderBy(query.sortField, query.sortOrder);
@@ -66,7 +78,7 @@ export class TicketsService {
       ...this.buildViewWhere(view),
       ...(query.noStatus ? { ticketStatusId: null } : ticketStatusId?.length ? { ticketStatusId: { in: ticketStatusId } } : {}),
       ...(priority?.length ? { priority: { in: priority } } : {}),
-      ...this.buildScopeWhere({ teamId, categoryId, assigneeId, projectId }),
+      ...this.buildScopeWhere({ teamId, categoryId, assigneeId, projectId, source }),
       ...this.buildSearchWhere(search),
     });
 
@@ -82,10 +94,10 @@ export class TicketsService {
       this.loadSlaPolicies(organizationId),
     ]);
 
-    return { data: this.withSla(tickets, policies), meta: buildPaginationMeta(total, page, limit) };
+    return { data: this.toResponses(tickets, policies), meta: buildPaginationMeta(total, page, limit) };
   }
 
-  async getTicketById(id: string, organizationId: string, userId?: string): Promise<WithSla<TicketDetail>> {
+  async getTicketById(id: string, organizationId: string, userId?: string): Promise<TicketResponse<TicketDetail>> {
     const scope = await this.access.resolve(organizationId, userId);
     const [ticket, policies] = await Promise.all([
       this.prisma.tickets.findFirst({
@@ -97,7 +109,7 @@ export class TicketsService {
     if (!ticket) {
       throw new NotFoundException('Ticket not found in this organization.');
     }
-    return this.withSla([serializeTicketDetail(ticket)], policies)[0];
+    return this.toResponses([serializeTicketDetail(ticket)], policies)[0];
   }
 
   async getTicketStats(organizationId: string, userId?: string): Promise<TicketStats> {
@@ -118,17 +130,17 @@ export class TicketsService {
 
   async getFacets(query: GetTicketFacetsQueryDTO, organizationId: string, userId?: string): Promise<TicketFacets> {
     const scope = await this.access.resolve(organizationId, userId);
-    const { search, includeArchived, view, teamId, categoryId, assigneeId, projectId } = query;
+    const { search, includeArchived, view, teamId, categoryId, assigneeId, projectId, source } = query;
     if (!scope.isAdmin) await this.assertMemberProject(projectId, organizationId, scope.userId);
 
     // Context shared by every count: org + archived scope + the active search and
-    // scope filters (team/category/assignee/project), so badge counts match the list.
+    // scope filters (team/category/assignee/project/source), so badge counts match the list.
     // Optional board priority selections scope status totals below; priority
     // option counts themselves continue to omit the priority selection.
     const contextWhere = this.access.where(scope, {
       organizationId,
       ...(includeArchived ? {} : { isArchived: false }),
-      ...this.buildScopeWhere({ teamId, categoryId, assigneeId, projectId }),
+      ...this.buildScopeWhere({ teamId, categoryId, assigneeId, projectId, source }),
       ...this.buildSearchWhere(search),
     });
 
@@ -160,7 +172,7 @@ export class TicketsService {
     data: CreateTicketDTO,
     organizationId: string,
     userId?: string,
-  ): Promise<WithSla<TicketWithRelations>> {
+  ): Promise<TicketResponse<TicketWithRelations>> {
     const scope = await this.access.resolve(organizationId, userId);
     if (scope.isAdmin || data.teamId) this.access.assertTeam(scope, data.teamId);
     if (!scope.isAdmin) {
@@ -168,71 +180,61 @@ export class TicketsService {
       if (data.assigneeIds?.some(id => id !== scope.memberId)) throw new ForbiddenException('Members can assign their own tickets only to themselves.');
     }
     this.assertDueDateNotPast(data.dueDate);
-    const category = await this.validateReferences(data, organizationId, null);
+    const { category, projectClientId, statusCategory } = await this.validateReferences(data, organizationId, null);
+    const clientId = await this.resolveClientId(data.clientId, projectClientId, scope);
+    const requester = data.source === TicketSource.EXTERNAL ? this.buildClientRequester(data, clientId) : undefined;
     // A prefixed category puts "[PREFIX] " in front; any other known prefix the title starts with is replaced, never stacked.
     const titlePrefix = category?.titlePrefix ?? null;
-    const title = titlePrefix
-      ? this.prefixedTitle(data.title, titlePrefix, await this.organizationTitlePrefixes(this.prisma, organizationId))
-      : data.title;
+    const title = await titleForNewTicket(this.prisma, organizationId, data.title, titlePrefix);
 
     const uniqueAssigneeIds = data.assigneeIds?.length ? [...new Set(data.assigneeIds)] : scope.isAdmin ? [] : [scope.memberId];
     const actorMemberId = scope.memberId;
 
-    let ticket: TicketWithRelations | null = null;
-    for (let attempt = 0; attempt < MAX_TICKET_NUMBER_RETRIES; attempt++) {
-      try {
-        // Create the ticket and its CREATED activity atomically so the audit
-        // trail can never start without the opening event (and a failed activity
-        // insert rolls back the orphan ticket instead of leaving it behind).
-        ticket = await this.prisma.$transaction(async (tx) => {
-          const created = await tx.tickets.create({
-            data: {
-              ticketNumber: this.generateTicketNumber(),
-              title,
-              appliedTitlePrefix: titlePrefix,
-              description: data.description,
-              priority: data.priority,
-              dueDate: data.dueDate,
-              // First response = first assignment to an employee.
-              firstRespondedAt: uniqueAssigneeIds.length > 0 ? new Date() : undefined,
-              organization: { connect: { id: organizationId } },
-              createdBy: { connect: { id: scope.userId } },
-              ticketStatus: data.ticketStatusId ? { connect: { id: data.ticketStatusId } } : undefined,
-              category: data.categoryId ? { connect: { id: data.categoryId } } : undefined,
-              project: data.projectId ? { connect: { id: data.projectId } } : undefined,
-              team: data.teamId ? { connect: { id: data.teamId } } : undefined,
-              assignees: uniqueAssigneeIds.length
-                ? { createMany: { data: uniqueAssigneeIds.map((memberId) => ({ memberId })) } }
-                : undefined,
-            },
-            include: TICKET_INCLUDE,
-          });
+    // Create the ticket and its CREATED activity atomically so the audit
+    // trail can never start without the opening event (and a failed activity
+    // insert rolls back the orphan ticket instead of leaving it behind).
+    const ticket = await createWithTicketNumber((ticketNumber) => this.prisma.$transaction(async (tx) => {
+      const created = await tx.tickets.create({
+        data: {
+          ticketNumber,
+          title,
+          appliedTitlePrefix: titlePrefix,
+          description: data.description,
+          priority: data.priority,
+          dueDate: data.dueDate,
+          ...requester,
+          // First response = first assignment to an employee. A client's ticket waits for a public reply instead.
+          firstRespondedAt: !requester && uniqueAssigneeIds.length > 0 ? new Date() : undefined,
+          resolvedAt:
+            statusCategory === TicketStatusCategory.COMPLETED || statusCategory === TicketStatusCategory.CANCELED
+              ? new Date()
+              : undefined,
+          organization: { connect: { id: organizationId } },
+          createdBy: { connect: { id: scope.userId } },
+          ticketStatus: data.ticketStatusId ? { connect: { id: data.ticketStatusId } } : undefined,
+          category: data.categoryId ? { connect: { id: data.categoryId } } : undefined,
+          project: data.projectId ? { connect: { id: data.projectId } } : undefined,
+          client: clientId ? { connect: { id: clientId } } : undefined,
+          team: data.teamId ? { connect: { id: data.teamId } } : undefined,
+          assignees: uniqueAssigneeIds.length
+            ? { createMany: { data: uniqueAssigneeIds.map((memberId) => ({ memberId })) } }
+            : undefined,
+        },
+        include: TICKET_INCLUDE,
+      });
 
-          await this.activity.record(tx, {
-            ticketId: created.id,
-            actorMemberId,
-            type: TicketActivityType.CREATED,
-          });
+      await this.activity.record(tx, {
+        ticketId: created.id,
+        actorMemberId,
+        type: TicketActivityType.CREATED,
+      });
 
-          return created;
-        });
-        break;
-      } catch (error) {
-        if (this.isTicketNumberCollision(error)) {
-          continue;
-        }
-        throw error;
-      }
-    }
-
-    if (!ticket) {
-      throw new InternalServerErrorException(
-        'Couldn\'t assign a ticket number. Try again.',
-      );
-    }
+      return created;
+    }));
 
     await this.notify(ticket.id, organizationId, userId, NOTIFICATION_TYPES.ticketAssigned, uniqueAssigneeIds);
-    return this.withSla([ticket], await this.loadSlaPolicies(organizationId))[0];
+    if (requester && data.sendTrackingEmail !== false) await this.clientMail.sendTicketReceived(ticket.id);
+    return this.toResponses([ticket], await this.loadSlaPolicies(organizationId))[0];
   }
 
   async updateTicket(
@@ -240,9 +242,10 @@ export class TicketsService {
     data: UpdateTicketDTO,
     organizationId: string,
     userId?: string,
-  ): Promise<WithSla<TicketDetail>> {
+  ): Promise<TicketResponse<TicketDetail>> {
     let newAssigneeIds: string[] = [];
     let statusChanged = false;
+    let becameCompleted = false;
     const updated = await this.prisma.$transaction(async (tx) => {
       const scope = await this.access.resolve(organizationId, userId, tx);
       const existing = await tx.tickets.findFirst({
@@ -257,6 +260,9 @@ export class TicketsService {
           priority: true,
           dueDate: true,
           projectId: true,
+          clientId: true,
+          source: true,
+          ticketStatus: { select: { category: true } },
           title: true,
           categoryId: true,
           appliedTitlePrefix: true,
@@ -279,7 +285,12 @@ export class TicketsService {
       if (scope.isAdmin || existing.teamId || (data.teamId !== undefined && data.teamId !== existing.teamId)) this.access.assertTeam(scope, data.teamId !== undefined ? data.teamId : existing.teamId);
 
       this.assertDueDateNotPastOnChange(data.dueDate, existing.dueDate);
-      const category = await this.validateReferences(data, organizationId, existing.projectId);
+      const { category, projectClientId } = await this.validateReferences(data, organizationId, existing.projectId);
+      const isExternal = existing.source === TicketSource.EXTERNAL;
+      // The ticket follows its project's client. Without one, a client's own ticket keeps the client it came from.
+      const movedClient = data.projectId !== undefined && data.projectId !== existing.projectId
+        ? { clientId: projectClientId ?? (isExternal ? existing.clientId : null) }
+        : {};
       const retitled = data.categoryId !== undefined && data.categoryId !== existing.categoryId
         ? await this.retitleForCategory(tx, organizationId, existing, data.title ?? existing.title, category?.titlePrefix ?? null)
         : {};
@@ -290,14 +301,15 @@ export class TicketsService {
       }
 
       const actorMemberId = scope.memberId;
-      // First response = first assignment to an employee; later reassignments keep it. Only a
+      // First response = first assignment to an employee; later reassignments keep it. On a
+      // client's ticket only a public staff reply counts, so assignment never stamps it. Only a
       // save that actually adds an assignee counts, so re-sending an unchanged list on an
       // older ticket (assigned before this was tracked) doesn't stamp it with "now".
       const currentAssigneeIds = new Set(existing.assignees.map((assignee) => assignee.memberId));
       newAssigneeIds = [...new Set(data.assigneeIds ?? [])].filter(memberId => !currentAssigneeIds.has(memberId));
       statusChanged = data.ticketStatusId !== undefined && data.ticketStatusId !== existing.ticketStatusId;
       const addsAssignee = assigneeIds?.some((memberId) => !currentAssigneeIds.has(memberId)) ?? false;
-      const firstRespondedAt = !existing.firstRespondedAt && addsAssignee ? new Date() : undefined;
+      const firstRespondedAt = !isExternal && !existing.firstRespondedAt && addsAssignee ? new Date() : undefined;
       // Only a status transition maintains resolution time; ordinary edits and
       // terminal-to-terminal moves preserve the original timestamp.
       let resolvedAt: Date | null | undefined;
@@ -307,12 +319,15 @@ export class TicketsService {
           select: { category: true },
         }) : null;
         const terminal = status?.category === 'COMPLETED' || status?.category === 'CANCELED';
+        becameCompleted = status?.category === TicketStatusCategory.COMPLETED
+          && existing.ticketStatus?.category !== TicketStatusCategory.COMPLETED;
         resolvedAt = terminal ? existing.resolvedAt ?? new Date() : null;
       }
       await tx.tickets.update({
-        where: { ...this.access.where(scope), id },
+        where: { id, AND: this.access.where(scope) },
         data: {
           ...ticketData,
+          ...movedClient,
           ...retitled,
           ...(resolvedAt !== undefined ? { resolvedAt } : {}),
           ...(firstRespondedAt ? { firstRespondedAt } : {}),
@@ -344,22 +359,14 @@ export class TicketsService {
 
     if (newAssigneeIds.length) await this.notify(id, organizationId, userId, NOTIFICATION_TYPES.ticketAssigned, newAssigneeIds);
     if (statusChanged) await this.notify(id, organizationId, userId, NOTIFICATION_TYPES.ticketStatusChanged);
-    return this.withSla([serializeTicketDetail(updated)], await this.loadSlaPolicies(organizationId))[0];
+    if (becameCompleted && updated.source === TicketSource.EXTERNAL) await this.clientMail.sendTicketResolved(id);
+    return this.toResponses([serializeTicketDetail(updated)], await this.loadSlaPolicies(organizationId))[0];
   }
 
   private async assertMemberProject(projectId: string | null | undefined, organizationId: string, userId: string) {
     if (!projectId) return;
     const project = await this.prisma.project.findFirst({ where: { id: projectId, organizationId, members: { some: { organizationId, userId } } }, select: { id: true } });
     if (!project) throw new ForbiddenException('Choose a project you are a member of, or create the ticket without a project.');
-  }
-
-  /** Every prefix in use in the organization: the tags a new prefix replaces instead of stacking on. */
-  private async organizationTitlePrefixes(client: Pick<Prisma.TransactionClient, 'ticketCategory'>, organizationId: string): Promise<string[]> {
-    const categories = await client.ticketCategory.findMany({
-      where: { organizationId, titlePrefix: { not: null } },
-      select: { titlePrefix: true },
-    });
-    return categories.flatMap((category) => (category.titlePrefix ? [category.titlePrefix] : []));
   }
 
   /**
@@ -376,18 +383,8 @@ export class TicketsService {
     prefix: string | null,
   ): Promise<{ title: string; appliedTitlePrefix: string | null }> {
     const previous = [existing.appliedTitlePrefix, existing.category?.titlePrefix ?? null];
-    const removable = prefix ? [...previous, ...(await this.organizationTitlePrefixes(tx, organizationId))] : previous;
-    return { title: this.prefixedTitle(title, prefix, removable), appliedTitlePrefix: prefix };
-  }
-
-  private prefixedTitle(title: string, prefix: string | null, removable: (string | null)[]): string {
-    const result = applyTitlePrefix(title, prefix, removable);
-    if (result.length > TICKET_TITLE_MAX_LENGTH) {
-      throw new BadRequestException(
-        `With the [${prefix}] prefix the title is ${result.length} characters. Shorten it to ${TICKET_TITLE_MAX_LENGTH} or fewer.`,
-      );
-    }
-    return result;
+    const removable = prefix ? [...previous, ...(await organizationTitlePrefixes(tx, organizationId))] : previous;
+    return { title: prefixedTicketTitle(title, prefix, removable), appliedTitlePrefix: prefix };
   }
 
   private async notify(...args: Parameters<NotificationsService['ticketEvent']>) {
@@ -403,9 +400,54 @@ export class TicketsService {
     });
   }
 
-  private withSla<T extends SlaTicketFields>(tickets: T[], policies: SlaPolicyRule[]): WithSla<T>[] {
+  private toResponses<T extends TicketResponseFields>(tickets: T[], policies: SlaPolicyRule[]): TicketResponse<T>[] {
     const now = new Date();
-    return tickets.map((ticket) => ({ ...ticket, sla: computeTicketSla(ticket, policies, now) }));
+    return tickets.map((ticket) => ({
+      ...ticket,
+      trackingUrl: activeTrackingUrl(ticket),
+      sla: computeTicketSla(ticket, policies, now),
+    }));
+  }
+
+  /**
+   * The client of a new ticket: its project's client, else the one picked directly.
+   * Members may pick only a client they can already see, i.e. one of their projects' clients.
+   */
+  private async resolveClientId(
+    clientId: string | undefined,
+    projectClientId: string | null,
+    scope: TicketDepartmentScope,
+  ): Promise<string | null> {
+    if (!clientId || clientId === projectClientId) return projectClientId;
+    if (projectClientId) throw new BadRequestException('This project belongs to a different client. Choose a matching client and project.');
+
+    const { organizationId, userId } = scope;
+    const client = await this.prisma.client.findFirst({
+      where: {
+        id: clientId,
+        organizationId,
+        isArchived: false,
+        ...(scope.isAdmin ? {} : { projects: { some: { organizationId, members: { some: { organizationId, userId } } } } }),
+      },
+      select: { id: true },
+    });
+    if (!client) throw new NotFoundException('Choose an active client in this organization.');
+    return client.id;
+  }
+
+  private buildClientRequester(data: CreateTicketDTO, clientId: string | null): ClientRequester {
+    if (!data.requesterName || !data.requesterEmail) {
+      throw new BadRequestException('Add the client requester\'s name and email for a client ticket.');
+    }
+    if (!clientId) {
+      throw new BadRequestException('Choose a client, or a project that has a client, for a client ticket.');
+    }
+    return {
+      source: TicketSource.EXTERNAL,
+      requesterName: data.requesterName,
+      requesterEmail: data.requesterEmail,
+      trackingToken: generatePublicToken(),
+    };
   }
 
   /** Reconcile a ticket's links to exactly `relatedTicketIds`, keeping the mirror
@@ -493,21 +535,27 @@ export class TicketsService {
 
   /**
    * `currentProjectId` is the ticket's project before this save (null on create).
-   * Returns the chosen category, if the save sets one, for its title prefix.
+   * Returns the chosen category (for its title prefix) and the chosen project's client, when the save sets them.
    */
   private async validateReferences(
     data: Partial<CreateTicketDTO>,
     organizationId: string,
     currentProjectId: string | null,
-  ): Promise<{ id: string; titlePrefix: string | null } | null> {
+  ): Promise<{
+    category: { id: string; titlePrefix: string | null } | null;
+    projectClientId: string | null;
+    statusCategory: TicketStatusCategory | null;
+  }> {
+    let statusCategory: TicketStatusCategory | null = null;
     if (data.ticketStatusId) {
       const status = await this.prisma.ticketStatus.findFirst({
         where: { id: data.ticketStatusId, organizationId },
-        select: { id: true },
+        select: { id: true, category: true },
       });
       if (!status) {
         throw new NotFoundException('Ticket status not found in this organization.');
       }
+      statusCategory = status.category;
     }
 
     let category: { id: string; titlePrefix: string | null } | null = null;
@@ -541,10 +589,10 @@ export class TicketsService {
       }
     }
 
-    if (data.projectId) {
-      await assertProjectAssignable(this.prisma, data.projectId, organizationId, currentProjectId);
-    }
-    return category;
+    const project = data.projectId
+      ? await assertProjectAssignable(this.prisma, data.projectId, organizationId, currentProjectId)
+      : null;
+    return { category, projectClientId: project?.clientId ?? null, statusCategory };
   }
 
   private async validateRelatedTickets(
@@ -584,8 +632,10 @@ export class TicketsService {
     categoryId?: string;
     assigneeId?: string;
     projectId?: string;
+    source?: TicketSource;
   }): Prisma.TicketsWhereInput {
     return {
+      ...(scope.source ? { source: scope.source } : {}),
       ...(scope.teamId?.length ? { teamId: { in: scope.teamId } } : {}),
       ...(scope.categoryId ? { categoryId: scope.categoryId } : {}),
       ...(scope.projectId ? { projectId: scope.projectId } : {}),
@@ -643,20 +693,5 @@ export class TicketsService {
       return;
     }
     this.assertDueDateNotPast(dueDate);
-  }
-
-  private generateTicketNumber(): number {
-    return randomInt(TICKET_NUMBER_MIN, TICKET_NUMBER_MAX + 1);
-  }
-
-  private isTicketNumberCollision(error: unknown): boolean {
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
-      return false;
-    }
-    // meta.target may be a string (constraint name) or string[] (field/column names)
-    // depending on the connector/version; match either against the ticket-number unique.
-    const target = error.meta?.target;
-    const haystack = typeof target === 'string' ? target : Array.isArray(target) ? target.filter((value): value is string => typeof value === 'string').join(',') : '';
-    return haystack.toLowerCase().includes('ticket_number') || haystack.includes('ticketNumber');
   }
 }

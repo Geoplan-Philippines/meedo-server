@@ -3,6 +3,7 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
 import { TicketDepartmentAccessService } from './access/ticket-department-access.service';
 import { TicketActivityService } from './activity/ticket-activity.service';
+import { TicketClientMailService } from './external/ticket-client-mail.service';
 import { TicketCommentsService } from './comments/ticket-comments.service';
 import { TicketMentionsService } from './mentions/ticket-mentions.service';
 import { TicketsService } from './tickets.service';
@@ -144,9 +145,10 @@ describe('Ticket department access across service surfaces', () => {
     const prisma = db as unknown as PrismaService;
     access = new TicketDepartmentAccessService(prisma);
     timeline = new TicketActivityService(prisma, access);
-    service = new TicketsService(prisma, timeline, access, { ticketEvent: jest.fn() } as unknown as NotificationsService);
+    const clientMail = { sendTicketReceived: jest.fn(), sendTicketReply: jest.fn(), sendTicketResolved: jest.fn() } as unknown as TicketClientMailService;
+    service = new TicketsService(prisma, timeline, access, { ticketEvent: jest.fn() } as unknown as NotificationsService, clientMail);
     thread = new TicketCommentsService(prisma, timeline, access, { ticketEvent: jest.fn() } as unknown as NotificationsService,
-      new TicketMentionsService(prisma, access));
+      new TicketMentionsService(prisma, access), clientMail);
   });
 
   const surfaces = ['list', 'stats', 'facets', 'detail', 'comments', 'activity', 'create', 'update', 'add-comment', 'edit-comment', 'delete-comment'] as const;

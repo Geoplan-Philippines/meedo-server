@@ -147,4 +147,59 @@ describe('MailService', () => {
       expect(result).toEqual({ sent: false, error: 'network error' });
     });
   });
+
+  describe('client ticket emails', () => {
+    const context = {
+      to: 'ana@example.com', requesterName: 'Ana Cruz', organizationName: 'Geoplan', ticketNumber: 123456,
+      title: 'Login fails', trackingUrl: 'https://erp.example.com/track/token',
+    };
+    const sends: [string, () => ReturnType<MailService['sendTicketReceivedEmail']>, string][] = [
+      ['received', () => service.sendTicketReceivedEmail(context), '[#123456] We received your request: Login fails'],
+      ['reply', () => service.sendTicketReplyEmail({ ...context, authorName: 'Ben Reyes', body: 'Try again.', attachmentCount: 2 }), '[#123456] New reply: Login fails'],
+      ['resolved', () => service.sendTicketResolvedEmail({ ...context, reopenWindowDays: 14 }), '[#123456] Resolved: Login fails'],
+    ];
+    const sent = () => (mockSend.mock.calls as [[{ subject: string; html: string; text: string; to: string }]])[0][0];
+
+    it.each(sends)('%s: sends branded HTML and a plain-text version with the tracking link', async (_name, send, subject) => {
+      await expect(send()).resolves.toEqual({ sent: true });
+      const email = sent();
+      expect(email).toMatchObject({ to: 'ana@example.com', subject });
+      expect(email.html).toContain('#0B4EA2');
+      expect(email.html).toContain('DM Sans');
+      expect(email.html).not.toMatch(/box-shadow|gradient/);
+      for (const body of [email.html, email.text]) {
+        expect(body).toContain('#123456');
+        expect(body).toContain(context.trackingUrl);
+      }
+      expect(email.text).not.toMatch(/<[a-z]/);
+    });
+
+    it.each(sends)('%s: reports instead of throwing when mail is off or failing', async (_name, send) => {
+      mockSend.mockRejectedValueOnce(new Error('network error'));
+      await expect(send()).resolves.toEqual({ sent: false, error: 'network error' });
+      mockSend.mockResolvedValueOnce({ data: null, error: { message: 'bad key' } });
+      await expect(send()).resolves.toEqual({ sent: false, error: 'bad key' });
+      mockSend.mockClear();
+      mockEnv.MAIL_FROM = undefined;
+      await expect(send()).resolves.toEqual({ sent: false, error: 'MAIL_FROM is not configured' });
+      mockEnv.RESEND_API_KEY = undefined;
+      await expect(send()).resolves.toEqual({ sent: false, error: 'Resend is not configured' });
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('escapes text written by clients and staff, and keeps subjects on one line', async () => {
+      await service.sendTicketReplyEmail({
+        ...context, title: 'a\r\nBcc: x@example.com', requesterName: '<b>Ana</b>', authorName: 'Ben', body: '<script>alert(1)</script>\nline two', attachmentCount: 0,
+      });
+      const { html, subject } = sent();
+      expect(html).not.toMatch(/<script>|<b>Ana/);
+      expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;<br>line two');
+      expect(subject).not.toMatch(/[\r\n]/);
+    });
+
+    it('tells the client how long they can reopen a resolved ticket', async () => {
+      await service.sendTicketResolvedEmail({ ...context, reopenWindowDays: 14 });
+      expect(sent().text).toContain('within 14 days');
+    });
+  });
 });

@@ -5,6 +5,7 @@ import { PrismaService } from '../../../core/database/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { TicketDepartmentAccessService, TicketDepartmentScope } from '../access/ticket-department-access.service';
 import { TicketActivityService } from '../activity/ticket-activity.service';
+import { TicketClientMailService } from '../external/ticket-client-mail.service';
 import { TicketMentionsService } from '../mentions/ticket-mentions.service';
 import { CreateTicketCommentDTO } from './dto/create-ticket-comment.dto';
 import { TicketCommentsService } from './ticket-comments.service';
@@ -43,6 +44,7 @@ describe('TicketCommentsService mention rows', () => {
     access as unknown as TicketDepartmentAccessService,
     notifications as unknown as NotificationsService,
     mentions as unknown as TicketMentionsService,
+    { sendTicketReceived: jest.fn(), sendTicketReply: jest.fn(), sendTicketResolved: jest.fn() } as unknown as TicketClientMailService,
   );
 
   beforeEach(() => {

@@ -1,5 +1,6 @@
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 
+import { InviteMemberDTO } from './invite-member.dto';
 import { OnboardMemberDTO } from './onboard-member.dto';
 import { UpdateMemberDTO } from './update-member.dto';
 
@@ -37,5 +38,41 @@ describe('member DTOs', () => {
   it.each([null, '', '  '])('never clears the employee code on edit (%p)', async (employeeCode) => {
     const messages = await messagesOf(validate(UpdateMemberDTO, { employeeCode }));
     expect(messages).toContain('Employee code is required');
+  });
+
+  it('trims jobTitle on InviteMemberDTO and enforces max length 120', async () => {
+    const dto = await validate(InviteMemberDTO, {
+      email: 'NewUser@Geoplan.PH',
+      role: 'member',
+      jobTitle: '  GIS Engineer  ',
+    });
+    expect(dto).toMatchObject({ email: 'newuser@geoplan.ph', jobTitle: 'GIS Engineer' });
+
+    const errors = await messagesOf(
+      validate(InviteMemberDTO, {
+        email: 'newuser@geoplan.ph',
+        role: 'member',
+        jobTitle: 'a'.repeat(121),
+      }),
+    );
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it('accepts jobTitle (trimmed, empty, or null), isLead, and resetOnboarding on UpdateMemberDTO', async () => {
+    const trimmed = await validate(UpdateMemberDTO, {
+      jobTitle: '  Team Lead  ',
+      isLead: true,
+      resetOnboarding: true,
+    });
+    expect(trimmed).toMatchObject({ jobTitle: 'Team Lead', isLead: true, resetOnboarding: true });
+
+    const clearedNull = await validate(UpdateMemberDTO, { jobTitle: null });
+    expect(clearedNull.jobTitle).toBeNull();
+
+    const clearedEmpty = await validate(UpdateMemberDTO, { jobTitle: '   ' });
+    expect(clearedEmpty.jobTitle).toBe('');
+
+    const tooLong = await messagesOf(validate(UpdateMemberDTO, { jobTitle: 'x'.repeat(121) }));
+    expect(tooLong.length).toBeGreaterThan(0);
   });
 });

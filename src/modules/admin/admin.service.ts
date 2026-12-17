@@ -16,6 +16,7 @@ import { auth } from '../../core/auth/auth';
 import { env } from '../../core/config/env.config';
 import { prisma } from '../../core/database/prisma.client';
 import { MailService } from '../../core/mail/mail.service';
+import { CloudinaryService } from '../../shared/cloudinary/cloudinary.service';
 import { InviteMemberDTO } from './dto/invite-member.dto';
 import { OnboardMemberDTO } from './dto/onboard-member.dto';
 import { SetPasswordDTO } from './dto/set-password.dto';
@@ -27,7 +28,10 @@ const INVITE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
 
-  constructor(private readonly mailService: MailService) {}
+  constructor(
+    private readonly mailService: MailService,
+    private readonly cloudinary: CloudinaryService,
+  ) {}
 
   // ---------------------------------------------------------------------------
   // Invite flow
@@ -52,6 +56,7 @@ export class AdminService {
         data: {
           email: dto.email,
           role: dto.role,
+          jobTitle: dto.jobTitle || null,
           status: 'pending',
           expiresAt,
           inviterId,
@@ -185,10 +190,12 @@ export class AdminService {
       select: {
         email: true,
         role: true,
+        jobTitle: true,
         status: true,
         expiresAt: true,
         user: { select: { name: true } },
         organization: { select: { name: true } },
+        team: { select: { name: true } },
       },
     });
 
@@ -207,6 +214,8 @@ export class AdminService {
     return {
       email: invitation.email,
       role: invitation.role ?? 'member',
+      jobTitle: invitation.jobTitle ?? null,
+      teamName: invitation.team?.name ?? null,
       expiresAt: invitation.expiresAt,
       inviterName: invitation.user?.name ?? 'A team admin',
       organizationName: invitation.organization.name,
@@ -304,12 +313,18 @@ export class AdminService {
         organizationId: true,
         userId: true,
         role: true,
+        jobTitle: true,
+        bio: true,
+        onboardingRequired: true,
+        onboardingCompletedAt: true,
+        onboardingDismissedAt: true,
         createdAt: true,
         user: {
           select: {
             id: true,
             name: true,
             email: true,
+            image: true,
             employeeCode: true,
             biometricsId: true,
           },
@@ -328,7 +343,7 @@ export class AdminService {
           team: { organizationId },
         },
         orderBy: { createdAt: 'asc' },
-        select: { teamId: true, team: { select: { id: true, name: true } } },
+        select: { teamId: true, isLead: true, team: { select: { id: true, name: true } } },
       }),
       prisma.employeeScheduleAssignment.findUnique({
         where: { organizationId_userId: { organizationId, userId: member.userId } },
@@ -340,6 +355,7 @@ export class AdminService {
       ...member,
       teamId: teamMember?.teamId ?? null,
       team: teamMember?.team ?? null,
+      isLead: teamMember?.isLead ?? false,
       weeklyScheduleId: scheduleAssignment?.weeklyScheduleId ?? null,
     };
   }
@@ -401,6 +417,23 @@ export class AdminService {
       ...(dto.biometricsId !== undefined
         ? { biometricsId: this.normalizeOptionalValue(dto.biometricsId) }
         : {}),
+      ...(dto.image !== undefined
+        ? { image: this.normalizeOptionalValue(dto.image) }
+        : {}),
+    };
+
+    const memberData: Prisma.MemberUpdateInput = {
+      ...(dto.role !== undefined ? { role: dto.role } : {}),
+      ...(dto.jobTitle !== undefined
+        ? { jobTitle: this.normalizeOptionalValue(dto.jobTitle) }
+        : {}),
+      ...(dto.resetOnboarding === true
+        ? {
+            onboardingRequired: true,
+            onboardingCompletedAt: null,
+            onboardingDismissedAt: null,
+          }
+        : {}),
     };
 
     await prisma.$transaction(async (transaction) => {
@@ -424,7 +457,23 @@ export class AdminService {
             data: {
               userId: member.userId,
               teamId: dto.teamId,
+              isLead: dto.isLead ?? false,
             },
+          });
+        }
+      } else if (typeof dto.isLead === 'boolean') {
+        const existingTeamMember = await transaction.teamMember.findFirst({
+          where: {
+            userId: member.userId,
+            team: { organizationId },
+          },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true },
+        });
+        if (existingTeamMember) {
+          await transaction.teamMember.update({
+            where: { id: existingTeamMember.id },
+            data: { isLead: dto.isLead },
           });
         }
       }
@@ -447,15 +496,35 @@ export class AdminService {
         }
       }
 
-      if (dto.role !== undefined) {
+      if (Object.keys(memberData).length > 0) {
         await transaction.member.update({
           where: { id: memberId },
-          data: { role: dto.role },
+          data: memberData,
         });
       }
     });
 
     return this.getMember(memberId, organizationId);
+  }
+
+  async uploadMemberPhoto(
+    memberId: string,
+    file: Express.Multer.File,
+    organizationId: string,
+  ): Promise<{ url: string }> {
+    const member = await prisma.member.findFirst({
+      where: { id: memberId, organizationId },
+      select: { id: true },
+    });
+    if (!member) {
+      throw new NotFoundException('Member not found.');
+    }
+
+    const result = await this.cloudinary.uploadImage(
+      file,
+      `meedo-v3/avatars/${organizationId}`,
+    );
+    return { url: result.secure_url };
   }
 
   private async assertScheduleInOrganization(

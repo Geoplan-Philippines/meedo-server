@@ -24,6 +24,10 @@ export function memberListSelect(organizationId: string, today: Date = toCalenda
     organizationId: true,
     userId: true,
     role: true,
+    jobTitle: true,
+    onboardingRequired: true,
+    onboardingCompletedAt: true,
+    onboardingDismissedAt: true,
     createdAt: true,
     user: {
       select: {
@@ -33,7 +37,7 @@ export function memberListSelect(organizationId: string, today: Date = toCalenda
         image: true,
         teamMembers: {
           where: { team: { organizationId } },
-          select: { team: { select: { id: true, name: true } } },
+          select: { isLead: true, team: { select: { id: true, name: true } } },
           orderBy: { team: { name: 'asc' as const } },
         },
         deploymentMemberships: {

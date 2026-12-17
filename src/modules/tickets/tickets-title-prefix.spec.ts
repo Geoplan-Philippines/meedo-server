@@ -4,6 +4,7 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TicketDepartmentAccessService } from './access/ticket-department-access.service';
 import { TicketActivityService } from './activity/ticket-activity.service';
+import { TicketClientMailService } from './external/ticket-client-mail.service';
 import { TicketsService } from './tickets.service';
 
 type Category = { id: string; name: string; titlePrefix: string | null };
@@ -47,6 +48,7 @@ describe('TicketsService category title prefixes', () => {
     { record: jest.fn() } as unknown as TicketActivityService,
     access as unknown as TicketDepartmentAccessService,
     { ticketEvent: jest.fn() } as unknown as NotificationsService,
+    { sendTicketReceived: jest.fn(), sendTicketReply: jest.fn(), sendTicketResolved: jest.fn() } as unknown as TicketClientMailService,
   );
 
   beforeEach(() => {

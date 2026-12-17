@@ -49,6 +49,8 @@ model Organization {
   deploymentMembers             DeploymentMember[]
   attendanceCorrections         AttendanceCorrection[]
   platformAuditLogs             PlatformAuditLog[]
+  onboarding                    OrganizationOnboarding?
+  clientIntakeLinks             ClientIntakeLink[]
 
   @@map("organizations")
 }
@@ -63,6 +65,13 @@ model Team {
   name                          String
   // Maintained by better-auth (>=1.7) for maximumMembersPerTeam; our direct Prisma writes don't update it.
   memberCount                   Int                       @default(0) @map("member_count")
+  description                   String?                   @db.Text
+  welcomeMessage                String?                   @map("welcome_message") @db.Text
+  sortOrder                     Int                       @default(0) @map("sort_order")
+
+  parentTeamId                  String?                   @map("parent_team_id")
+  parentTeam                    Team?                     @relation("TeamHierarchy", fields: [parentTeamId], references: [id], onDelete: SetNull)
+  subTeams                      Team[]                    @relation("TeamHierarchy")
 
   organizationId                String                    @map("organization_id")
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -73,10 +82,12 @@ model Team {
   teamMembers                   TeamMember[]
   invitations                   Invitation[]
   tickets                       Tickets[]
+  clientIntakeLinks             ClientIntakeLink[]
   scheduleAssignment            TeamScheduleAssignment?
 
   @@map("teams")
   @@index([organizationId])
+  @@index([parentTeamId])
   @@unique([organizationId, name])
 }
 
@@ -91,6 +102,7 @@ model TeamMember {
 
   // Set by better-auth (>=1.7) on members it adds; null for rows written directly.
   membershipKey                 String?                   @unique @map("membership_key")
+  isLead                        Boolean                   @default(false) @map("is_lead")
 
   createdAt                     DateTime                  @default(now()) @map("created_at")
   updatedAt                     DateTime                  @updatedAt @map("updated_at")
@@ -104,6 +116,11 @@ model TeamMember {
 model Member {
   id                            String                    @id @default(uuid())
   role                          String                    @default("member")
+  jobTitle                      String?                   @map("job_title") @db.VarChar(120)
+  bio                           String?                   @db.Text
+  onboardingRequired            Boolean                   @default(true) @map("onboarding_required")
+  onboardingCompletedAt         DateTime?                 @map("onboarding_completed_at")
+  onboardingDismissedAt         DateTime?                 @map("onboarding_dismissed_at")
 
   organizationId                String                    @map("organization_id")
   organization                  Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -128,6 +145,7 @@ model Member {
   voidedAttendanceEvents        AttendanceEvent[]         @relation("AttendanceEventVoidedBy")
   requestedAttendanceCorrections AttendanceCorrection[]   @relation("AttendanceCorrectionRequestedBy")
   decidedAttendanceCorrections  AttendanceCorrection[]    @relation("AttendanceCorrectionDecidedBy")
+  clientIntakeLinks             ClientIntakeLink[]
 
   @@unique([organizationId, userId])
   @@index([organizationId])
@@ -139,6 +157,7 @@ model Invitation {
   id                            String                    @id @default(uuid())
   email                         String
   role                          String?
+  jobTitle                      String?                   @map("job_title") @db.VarChar(120)
   status                        String                    @default("pending")
   expiresAt                     DateTime                  @map("expires_at")
 

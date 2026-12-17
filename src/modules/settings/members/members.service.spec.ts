@@ -13,8 +13,18 @@ const row = {
   organizationId: 'org-1',
   userId: 'user-1',
   role: 'member',
+  jobTitle: 'GIS Analyst',
+  onboardingRequired: false,
+  onboardingCompletedAt: null,
+  onboardingDismissedAt: null,
   createdAt: new Date('2026-01-01'),
-  user: { id: 'user-1', name: 'Ada', email: 'ada@example.com', image: null, teamMembers: [] },
+  user: {
+    id: 'user-1',
+    name: 'Ada',
+    email: 'ada@example.com',
+    image: null,
+    teamMembers: [{ isLead: true, team: { id: 'team-1', name: 'Engineering' } }],
+  },
 };
 
 const record = {
@@ -105,6 +115,23 @@ describe('MembersService.listMembers', () => {
     expect(prisma.member.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { organizationId: 'org-1', AND: [{ user: { deploymentMemberships: membershipFilter } }] },
     }));
+  });
+
+  it('selects jobTitle, onboarding fields, and teamMember isLead in memberListSelect', () => {
+    const select = memberListSelect('org-1');
+    expect(select).toMatchObject({
+      jobTitle: true,
+      onboardingRequired: true,
+      onboardingCompletedAt: true,
+      onboardingDismissedAt: true,
+      user: {
+        select: {
+          teamMembers: {
+            select: { isLead: true, team: { select: { id: true, name: true } } },
+          },
+        },
+      },
+    });
   });
 
   it('refuses callers who are not members of the organization', async () => {

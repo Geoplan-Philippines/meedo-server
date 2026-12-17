@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../core/database/prisma.service';
@@ -6,12 +12,16 @@ import { resolveAdminActor } from '../../../common/utils/org-admin';
 import { PaginatedResponse } from '../../../common/responses/paginated-api.response';
 import { containsInsensitive, pageArgs, toPage } from '../../../common/utils/pagination.util';
 import { GetTeamsQueryDTO } from './dto/get-teams-query.dto';
+import { UpdateTeamMemberDTO } from './dto/update-team-member.dto';
+import { UpdateTeamDTO } from './dto/update-team.dto';
+import { TeamParentChangeDTO } from './dto/update-team-hierarchy.dto';
 
 /** Team member shape returned to the client. It includes the link row and the linked user. */
 const TEAM_MEMBER_SELECT = {
   id: true,
   teamId: true,
   userId: true,
+  isLead: true,
   createdAt: true,
   user: { select: { id: true, name: true, email: true, image: true } },
 } as const;
@@ -20,14 +30,65 @@ const TEAM_LIST_SELECT = {
   id: true,
   name: true,
   organizationId: true,
+  parentTeamId: true,
+  parentTeam: { select: { id: true, name: true } },
+  description: true,
+  welcomeMessage: true,
+  sortOrder: true,
   createdAt: true,
   updatedAt: true,
+  teamMembers: {
+    where: { isLead: true },
+    orderBy: { createdAt: 'asc' as const },
+    select: {
+      userId: true,
+      user: { select: { name: true, email: true, image: true } },
+    },
+  },
   _count: { select: { teamMembers: true } },
 } satisfies Prisma.TeamSelect;
 
-export type TeamListRow = Omit<Prisma.TeamGetPayload<{ select: typeof TEAM_LIST_SELECT }>, '_count'> & { memberCount: number };
+export interface TeamLead {
+  userId: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+}
+
+type TeamListRecord = Prisma.TeamGetPayload<{ select: typeof TEAM_LIST_SELECT }>;
+
+export type TeamListRow = Omit<TeamListRecord, '_count' | 'teamMembers'> & {
+  memberCount: number;
+  leads: TeamLead[];
+};
 
 const TEAM_ADMIN_MESSAGE = 'Only organization owners and admins can change team members.';
+const TEAM_UPDATE_ADMIN_MESSAGE = 'Only organization owners and admins can update teams.';
+
+function toTeamListRow({ _count, teamMembers, ...team }: TeamListRecord): TeamListRow {
+  return {
+    ...team,
+    memberCount: _count.teamMembers,
+    leads: (teamMembers ?? []).map((tm) => ({
+      userId: tm.userId,
+      name: tm.user.name,
+      email: tm.user.email,
+      image: tm.user.image,
+    })),
+  };
+}
+
+/** True when following the parents up from a team leads back to a team already passed. */
+function reportsToItself(teamId: string, parentById: ReadonlyMap<string, string | null>): boolean {
+  const visited = new Set<string>();
+  let current: string | null = teamId;
+  while (current) {
+    if (visited.has(current)) return true;
+    visited.add(current);
+    current = parentById.get(current) ?? null;
+  }
+  return false;
+}
 
 @Injectable()
 export class TeamsService {
@@ -51,11 +112,93 @@ export class TeamsService {
       this.prisma.team.findMany({ where, select: TEAM_LIST_SELECT, orderBy: [orderBy, { id: 'asc' }], ...pageArgs(query) }),
       this.prisma.team.count({ where }),
     ]);
-    return toPage(
-      teams.map(({ _count, ...team }) => ({ ...team, memberCount: _count.teamMembers })),
-      total,
-      query,
-    );
+    return toPage(teams.map(toTeamListRow), total, query);
+  }
+
+  /** Update a team/department's metadata, hierarchy parent, welcome message, or sort order. */
+  async updateTeam(
+    teamId: string,
+    dto: UpdateTeamDTO,
+    organizationId: string,
+    actorUserId: string | undefined,
+  ): Promise<TeamListRow> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_UPDATE_ADMIN_MESSAGE);
+    await this.assertTeamInOrg(teamId, organizationId);
+
+    const trimmedName = dto.name !== undefined ? dto.name.trim() : undefined;
+    if (dto.name !== undefined && !trimmedName) {
+      throw new BadRequestException('Team name cannot be empty.');
+    }
+
+    if (dto.parentTeamId) {
+      await this.assertValidParentTeam(teamId, dto.parentTeamId, organizationId);
+    }
+
+    const data: Prisma.TeamUncheckedUpdateInput = {
+      ...(trimmedName !== undefined ? { name: trimmedName } : {}),
+      ...(dto.parentTeamId !== undefined ? { parentTeamId: dto.parentTeamId } : {}),
+      ...(dto.description !== undefined ? { description: dto.description?.trim() || null } : {}),
+      ...(dto.welcomeMessage !== undefined ? { welcomeMessage: dto.welcomeMessage?.trim() || null } : {}),
+      ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+    };
+
+    try {
+      const updated = await this.prisma.team.update({
+        where: { id: teamId },
+        data,
+        select: TEAM_LIST_SELECT,
+      });
+      return toTeamListRow(updated);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('A department with that name already exists in this organization.');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Moves several teams at once. The check runs on the chart as it will be after
+   * every move, so swaps that would look like a loop one at a time still save.
+   */
+  async updateHierarchy(
+    changes: TeamParentChangeDTO[],
+    organizationId: string,
+    actorUserId: string | undefined,
+  ): Promise<{ updated: number }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_UPDATE_ADMIN_MESSAGE);
+
+    return this.prisma.$transaction(async (tx) => {
+      // Two saves at once could each be valid and still form a loop together.
+      await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${organizationId} FOR UPDATE`;
+
+      const teams = await tx.team.findMany({
+        where: { organizationId },
+        select: { id: true, name: true, parentTeamId: true },
+      });
+      const nameById = new Map(teams.map((team) => [team.id, team.name]));
+      const parentById = new Map(teams.map((team) => [team.id, team.parentTeamId]));
+
+      for (const { teamId, parentTeamId } of changes) {
+        if (!parentById.has(teamId)) throw new NotFoundException('Team not found in this organization.');
+        if (parentTeamId && !parentById.has(parentTeamId)) {
+          throw new BadRequestException('Parent department not found in this organization.');
+        }
+      }
+
+      const moved = changes.filter(({ teamId, parentTeamId }) => parentById.get(teamId) !== parentTeamId);
+      for (const { teamId, parentTeamId } of moved) parentById.set(teamId, parentTeamId);
+      for (const { teamId } of moved) {
+        if (reportsToItself(teamId, parentById)) {
+          throw new BadRequestException(`"${nameById.get(teamId)}" cannot report to itself or to a team under it.`);
+        }
+      }
+
+      for (const { teamId, parentTeamId } of moved) {
+        await tx.team.update({ where: { id: teamId }, data: { parentTeamId }, select: { id: true } });
+      }
+      return { updated: moved.length };
+    });
   }
 
   /**
@@ -68,11 +211,26 @@ export class TeamsService {
    */
   async listTeamMembers(teamId: string, organizationId: string) {
     await this.assertTeamInOrg(teamId, organizationId);
-    return this.prisma.teamMember.findMany({
+    const members = await this.prisma.teamMember.findMany({
       where: { teamId },
       orderBy: { createdAt: 'asc' },
       select: TEAM_MEMBER_SELECT,
     });
+    if (members.length === 0) {
+      return [];
+    }
+
+    const userIds = members.map((member) => member.userId);
+    const orgMembers = await this.prisma.member.findMany({
+      where: { organizationId, userId: { in: userIds } },
+      select: { userId: true, jobTitle: true },
+    });
+    const jobTitleByUserId = new Map(orgMembers.map((member) => [member.userId, member.jobTitle]));
+
+    return members.map((member) => ({
+      ...member,
+      jobTitle: jobTitleByUserId.get(member.userId) ?? null,
+    }));
   }
 
   /**
@@ -90,6 +248,43 @@ export class TeamsService {
       create: { teamId, userId },
       select: TEAM_MEMBER_SELECT,
     });
+  }
+
+  /** Update a team member's department lead flag. */
+  async updateTeamMember(
+    teamId: string,
+    userId: string,
+    dto: UpdateTeamMemberDTO,
+    organizationId: string,
+    actorUserId: string | undefined,
+  ) {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
+    await this.assertTeamInOrg(teamId, organizationId);
+
+    const existing = await this.prisma.teamMember.findUnique({
+      where: { teamId_userId: { teamId, userId } },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Team member not found.');
+    }
+
+    const [updated, orgMember] = await Promise.all([
+      this.prisma.teamMember.update({
+        where: { teamId_userId: { teamId, userId } },
+        data: { isLead: dto.isLead },
+        select: TEAM_MEMBER_SELECT,
+      }),
+      this.prisma.member.findFirst({
+        where: { organizationId, userId },
+        select: { jobTitle: true },
+      }),
+    ]);
+
+    return {
+      ...updated,
+      jobTitle: orgMember?.jobTitle ?? null,
+    };
   }
 
   /**
@@ -112,6 +307,39 @@ export class TeamsService {
     });
     if (!team) {
       throw new NotFoundException('Team not found in this organization.');
+    }
+  }
+
+  /** Confirms the proposed parent belongs to the same org, is not self, and does not form a cycle. */
+  private async assertValidParentTeam(teamId: string, parentTeamId: string, organizationId: string): Promise<void> {
+    if (parentTeamId === teamId) {
+      throw new BadRequestException('A department cannot be its own parent.');
+    }
+
+    const visited = new Set<string>([teamId]);
+    let currentId: string | null = parentTeamId;
+    let isDirectParent = true;
+
+    while (currentId) {
+      if (visited.has(currentId)) {
+        throw new BadRequestException('Cannot set a descendant department as the parent.');
+      }
+      visited.add(currentId);
+
+      const ancestor = await this.prisma.team.findFirst({
+        where: { id: currentId, organizationId },
+        select: { id: true, parentTeamId: true },
+      });
+
+      if (!ancestor) {
+        if (isDirectParent) {
+          throw new BadRequestException('Parent department not found in this organization.');
+        }
+        break;
+      }
+
+      isDirectParent = false;
+      currentId = ancestor.parentTeamId;
     }
   }
 
