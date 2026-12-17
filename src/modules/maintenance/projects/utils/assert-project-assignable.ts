@@ -8,17 +8,17 @@ export const ARCHIVED_PROJECT_MESSAGE =
  * Checks a project before a ticket, timesheet entry or SLA policy is pointed at it.
  * 404 when it is not in the organization; 400 when it is archived, unless the record
  * already uses this project (`currentProjectId`), so saving without changing the
- * project keeps working after the sync archives it.
+ * project keeps working after the sync archives it. Returns the project's client.
  */
 export async function assertProjectAssignable(
   db: Pick<Prisma.TransactionClient, 'project'>,
   projectId: string,
   organizationId: string,
   currentProjectId?: string | null,
-): Promise<void> {
+): Promise<{ clientId: string | null }> {
   const project = await db.project.findFirst({
     where: { id: projectId, organizationId },
-    select: { id: true, isArchived: true },
+    select: { id: true, isArchived: true, clientId: true },
   });
 
   if (!project) {
@@ -28,4 +28,6 @@ export async function assertProjectAssignable(
   if (project.isArchived && projectId !== currentProjectId) {
     throw new BadRequestException(ARCHIVED_PROJECT_MESSAGE);
   }
+
+  return { clientId: project.clientId };
 }
