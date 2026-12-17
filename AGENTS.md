@@ -13,7 +13,7 @@ The schema is split by domain in `prisma/schema/`. `prisma.config.ts` points at 
   | `organization.prisma` | Organizations, teams, team members, members, invitations |
   | `attendance.prisma` | Attendance events and days, face recognition, policies, shifts, schedules, holidays |
   | `timesheet.prisma` | Timesheet entries, period locks, timesheet audit log |
-  | `tickets.prisma` | Tickets, statuses, categories, assignees, relations, comments, activity, SLA policies |
+  | `tickets.prisma` | Tickets, statuses, categories, assignees, relations, comments, activity, SLA policies, client intake links |
   | `projects.prisma` | Projects, clients, project members, maintenance audit log |
   | `crm.prisma` | Leads, newsletter subscribers and campaigns, custom fields, integration keys, webhooks |
   | `notifications.prisma` | Notifications |
