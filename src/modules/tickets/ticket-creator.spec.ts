@@ -3,6 +3,7 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TicketDepartmentAccessService } from './access/ticket-department-access.service';
 import { TicketActivityService } from './activity/ticket-activity.service';
+import { TicketClientMailService } from './external/ticket-client-mail.service';
 import { TicketsService } from './tickets.service';
 
 describe('employee-created tickets', () => {
@@ -18,7 +19,7 @@ describe('employee-created tickets', () => {
     db.tickets.create.mockResolvedValue(row); db.tickets.findFirst.mockImplementation(() => Promise.resolve(current)); db.tickets.update.mockResolvedValue(row); db.tickets.findUniqueOrThrow.mockResolvedValue(row); db.ticketStatus.findFirst.mockResolvedValue({ id: 'example-completed-status', category: 'COMPLETED' }); db.slaPolicy.findMany.mockResolvedValue([]);
     db.$transaction.mockImplementation((run: (tx: unknown) => Promise<unknown>) => run(db));
     const prisma = db as unknown as PrismaService;
-    service = new TicketsService(prisma, { record: jest.fn() } as unknown as TicketActivityService, new TicketDepartmentAccessService(prisma), { ticketEvent: jest.fn() } as unknown as NotificationsService);
+    service = new TicketsService(prisma, { record: jest.fn() } as unknown as TicketActivityService, new TicketDepartmentAccessService(prisma), { ticketEvent: jest.fn() } as unknown as NotificationsService, { sendTicketReceived: jest.fn(), sendTicketReply: jest.fn(), sendTicketResolved: jest.fn() } as unknown as TicketClientMailService);
   });
   it('allows a member to create in their project, records the creator and self-assignment, and starts first response', async () => {
     await service.createTicket({ title: 'Example member ticket', projectId: 'example-visible-project' }, row.organizationId, 'example-member');

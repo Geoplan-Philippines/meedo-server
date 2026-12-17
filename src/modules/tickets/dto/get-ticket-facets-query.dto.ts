@@ -1,6 +1,6 @@
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsEnum, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
-import { TicketPriority } from '@prisma/client';
+import { TicketPriority, TicketSource } from '@prisma/client';
 
 import { toStringArray } from 'src/common/transforms/to-string-array.transform';
 import { TICKET_VIEWS, type TicketView } from '../constants/ticket.constants';
@@ -39,6 +39,11 @@ export class GetTicketFacetsQueryDTO {
   @IsOptional()
   @IsUUID()
   assigneeId?: string;
+
+  /** INTERNAL (staff only) or EXTERNAL (requested by a client). Both when absent. */
+  @IsOptional()
+  @IsEnum(TicketSource)
+  source?: TicketSource;
 
   @IsOptional()
   @IsString()
