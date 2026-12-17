@@ -11,6 +11,7 @@ import { GetTeamsQueryDTO } from './dto/get-teams-query.dto';
 import { TeamListRowDTO } from './dto/team-response.dto';
 import { UpdateTeamMemberDTO } from './dto/update-team-member.dto';
 import { UpdateTeamDTO } from './dto/update-team.dto';
+import { UpdateTeamHierarchyDTO } from './dto/update-team-hierarchy.dto';
 import { TeamsService, type TeamListRow } from './teams.service';
 
 @Controller('settings/teams')
@@ -26,6 +27,17 @@ export class TeamsController {
     @CurrentUser('id') userId: string,
   ): Promise<PaginatedResponse<TeamListRow>> {
     return this.teamsService.listTeams(query, organizationId, userId);
+  }
+
+  // Declared before `:teamId` so "hierarchy" is never read as a team id.
+  @Patch('hierarchy')
+  @ApiOperation({ summary: 'Move teams in the org chart', description: 'Sets which team each listed team reports to. All moves are saved together or not at all.' })
+  async updateHierarchy(
+    @Body() body: UpdateTeamHierarchyDTO,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') actorUserId: string,
+  ): Promise<{ updated: number }> {
+    return this.teamsService.updateHierarchy(body.changes, organizationId, actorUserId);
   }
 
   @Patch(':teamId')
