@@ -10,6 +10,7 @@ import { Prisma } from '@prisma/client';
 import { TeamsService } from './teams.service';
 import { PrismaService } from '../../../core/database/prisma.service';
 import { UpdateTeamDTO } from './dto/update-team.dto';
+import { UpdateTeamHierarchyDTO } from './dto/update-team-hierarchy.dto';
 import { UpdateTeamMemberDTO } from './dto/update-team-member.dto';
 
 /** Mirrors TEAM_MEMBER_SELECT in teams.service.ts (the const isn't exported). */
@@ -54,8 +55,11 @@ const mockTeamRecord = {
 const ADMIN_USER_ID = 'admin-user';
 
 const mockPrismaService = {
+  $transaction: jest.fn(),
+  $queryRaw: jest.fn(),
   team: {
     findFirst: jest.fn(),
+    findMany: jest.fn(),
     update: jest.fn(),
   },
   member: {
@@ -283,6 +287,71 @@ describe('TeamsService', () => {
     });
   });
 
+  describe('updateHierarchy', () => {
+    const teams = [
+      { id: 'ops', name: 'Operations', parentTeamId: null },
+      { id: 'av', name: 'Audio Visual', parentTeamId: 'ops' },
+      { id: 'gis', name: 'GIS', parentTeamId: 'av' },
+    ];
+    const move = (teamId: string, parentTeamId: string | null) => ({ teamId, parentTeamId });
+
+    beforeEach(() => {
+      mockPrismaService.$transaction.mockImplementation((work: (tx: typeof mockPrismaService) => unknown) =>
+        work(mockPrismaService),
+      );
+      mockPrismaService.team.findMany.mockResolvedValue(teams);
+    });
+
+    it('saves every move, locked and scoped to the organization', async () => {
+      await expect(
+        service.updateHierarchy([move('gis', 'ops'), move('av', null)], 'org-geo', ADMIN_USER_ID),
+      ).resolves.toEqual({ updated: 2 });
+
+      expect(mockPrismaService.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockPrismaService.team.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { organizationId: 'org-geo' } }),
+      );
+      expect(mockPrismaService.team.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'gis' }, data: { parentTeamId: 'ops' } }),
+      );
+      expect(mockPrismaService.team.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'av' }, data: { parentTeamId: null } }),
+      );
+    });
+
+    it('accepts a swap that is only a loop halfway through', async () => {
+      await expect(
+        service.updateHierarchy([move('ops', 'av'), move('av', null)], 'org-geo', ADMIN_USER_ID),
+      ).resolves.toEqual({ updated: 2 });
+    });
+
+    it('skips teams that already report there', async () => {
+      await expect(service.updateHierarchy([move('av', 'ops')], 'org-geo', ADMIN_USER_ID)).resolves.toEqual({ updated: 0 });
+      expect(mockPrismaService.team.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['itself', [move('av', 'av')]],
+      ['a team under it', [move('ops', 'gis')]],
+      ['each other', [move('ops', 'av')]],
+    ])('rejects a team reporting to %s and saves nothing', async (_case, changes) => {
+      await expect(service.updateHierarchy(changes, 'org-geo', ADMIN_USER_ID)).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.team.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects teams and parents outside the organization', async () => {
+      await expect(service.updateHierarchy([move('foreign', null)], 'org-geo', ADMIN_USER_ID)).rejects.toThrow(NotFoundException);
+      await expect(service.updateHierarchy([move('av', 'foreign')], 'org-geo', ADMIN_USER_ID)).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.team.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-admin callers', async () => {
+      mockPrismaService.member.findUnique.mockResolvedValue({ id: 'member-1', role: 'member' });
+      await expect(service.updateHierarchy([move('av', null)], 'org-geo', 'regular-user')).rejects.toThrow(ForbiddenException);
+      expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe('updateTeamMember', () => {
     it('updates isLead and returns member row with isLead and jobTitle', async () => {
       mockPrismaService.team.findFirst.mockResolvedValueOnce({ id: 'team-1' });
@@ -353,6 +422,23 @@ describe('TeamsService', () => {
       await expect(validate(UpdateTeamDTO, { parentTeamId: 'not-a-uuid' })).rejects.toThrow(BadRequestException);
       await expect(validate(UpdateTeamDTO, { sortOrder: -1 })).rejects.toThrow(BadRequestException);
       await expect(validate(UpdateTeamDTO, { sortOrder: 1000 })).rejects.toThrow(BadRequestException);
+    });
+
+    it('validates UpdateTeamHierarchyDTO changes', async () => {
+      const teamId = '44444444-4444-4444-8444-444444444444';
+      const parentTeamId = '55555555-5555-4555-8555-555555555555';
+      const valid = { changes: [{ teamId, parentTeamId }, { teamId: parentTeamId, parentTeamId: null }] };
+      await expect(validate(UpdateTeamHierarchyDTO, valid)).resolves.toMatchObject(valid);
+
+      for (const changes of [
+        [],
+        [{ teamId }],
+        [{ teamId: 'nope', parentTeamId: null }],
+        [{ teamId, parentTeamId: 'nope' }],
+        [{ teamId, parentTeamId }, { teamId, parentTeamId: null }],
+      ]) {
+        await expect(validate(UpdateTeamHierarchyDTO, { changes })).rejects.toThrow(BadRequestException);
+      }
     });
 
     it('validates UpdateTeamMemberDTO requires boolean isLead', async () => {

@@ -14,6 +14,7 @@ import { containsInsensitive, pageArgs, toPage } from '../../../common/utils/pag
 import { GetTeamsQueryDTO } from './dto/get-teams-query.dto';
 import { UpdateTeamMemberDTO } from './dto/update-team-member.dto';
 import { UpdateTeamDTO } from './dto/update-team.dto';
+import { TeamParentChangeDTO } from './dto/update-team-hierarchy.dto';
 
 /** Team member shape returned to the client. It includes the link row and the linked user. */
 const TEAM_MEMBER_SELECT = {
@@ -75,6 +76,18 @@ function toTeamListRow({ _count, teamMembers, ...team }: TeamListRecord): TeamLi
       image: tm.user.image,
     })),
   };
+}
+
+/** True when following the parents up from a team leads back to a team already passed. */
+function reportsToItself(teamId: string, parentById: ReadonlyMap<string, string | null>): boolean {
+  const visited = new Set<string>();
+  let current: string | null = teamId;
+  while (current) {
+    if (visited.has(current)) return true;
+    visited.add(current);
+    current = parentById.get(current) ?? null;
+  }
+  return false;
 }
 
 @Injectable()
@@ -142,6 +155,50 @@ export class TeamsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Moves several teams at once. The check runs on the chart as it will be after
+   * every move, so swaps that would look like a loop one at a time still save.
+   */
+  async updateHierarchy(
+    changes: TeamParentChangeDTO[],
+    organizationId: string,
+    actorUserId: string | undefined,
+  ): Promise<{ updated: number }> {
+    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_UPDATE_ADMIN_MESSAGE);
+
+    return this.prisma.$transaction(async (tx) => {
+      // Two saves at once could each be valid and still form a loop together.
+      await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${organizationId} FOR UPDATE`;
+
+      const teams = await tx.team.findMany({
+        where: { organizationId },
+        select: { id: true, name: true, parentTeamId: true },
+      });
+      const nameById = new Map(teams.map((team) => [team.id, team.name]));
+      const parentById = new Map(teams.map((team) => [team.id, team.parentTeamId]));
+
+      for (const { teamId, parentTeamId } of changes) {
+        if (!parentById.has(teamId)) throw new NotFoundException('Team not found in this organization.');
+        if (parentTeamId && !parentById.has(parentTeamId)) {
+          throw new BadRequestException('Parent department not found in this organization.');
+        }
+      }
+
+      const moved = changes.filter(({ teamId, parentTeamId }) => parentById.get(teamId) !== parentTeamId);
+      for (const { teamId, parentTeamId } of moved) parentById.set(teamId, parentTeamId);
+      for (const { teamId } of moved) {
+        if (reportsToItself(teamId, parentById)) {
+          throw new BadRequestException(`"${nameById.get(teamId)}" cannot report to itself or to a team under it.`);
+        }
+      }
+
+      for (const { teamId, parentTeamId } of moved) {
+        await tx.team.update({ where: { id: teamId }, data: { parentTeamId }, select: { id: true } });
+      }
+      return { updated: moved.length };
+    });
   }
 
   /**
