@@ -44,6 +44,40 @@ function formatChanges(changes: unknown): string {
     .join('; ');
 }
 
+const ENTRY_FIELD_KEYS = new Set(['work_date', 'hours', 'work_type', 'description', 'project', 'location', 'overtime', 'night_diff']);
+
+/** Extract a single field from a changes object (snapshot or diff). Diffs show `before → after`. */
+function extractEntryField(changes: unknown, key: string): string {
+  if (!changes || typeof changes !== 'object') return '';
+  const val = (changes as Record<string, unknown>)[key];
+  if (val === null || val === undefined) return '';
+  if (isFieldDiff(val)) {
+    const from = val.from !== null && val.from !== undefined ? String(val.from) : '—';
+    const to = val.to !== null && val.to !== undefined ? String(val.to) : '—';
+    return `${from} → ${to}`;
+  }
+  return String(val);
+}
+
+function extractBoolField(changes: unknown, key: string): string {
+  const raw = extractEntryField(changes, key);
+  if (!raw) return '';
+  return raw.replace('true', 'Y').replace('false', 'N');
+}
+
+/** Changes that are NOT timesheet-entry fields (e.g. rejection reason, approval details). */
+function formatNonEntryChanges(changes: unknown): string {
+  if (!changes || typeof changes !== 'object') return '';
+  return Object.entries(changes as Record<string, unknown>)
+    .filter(([k]) => !ENTRY_FIELD_KEYS.has(k))
+    .map(([field, value]) =>
+      isFieldDiff(value)
+        ? `${field}: ${JSON.stringify(value.from)} → ${JSON.stringify(value.to)}`
+        : `${field}: ${JSON.stringify(value)}`,
+    )
+    .join('; ');
+}
+
 @Injectable()
 export class AuditLogService {
   constructor(private readonly prisma: PrismaService) {}
@@ -273,11 +307,11 @@ export class AuditLogService {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Audit Log');
 
-    sheet.mergeCells('A1:H1');
+    sheet.mergeCells('A1:O1');
     sheet.getCell('A1').value = `${org?.name ?? 'Organization'} — Audit Log Export`;
     sheet.getCell('A1').font = { bold: true, size: 13 };
 
-    sheet.mergeCells('A2:H2');
+    sheet.mergeCells('A2:O2');
     sheet.getCell('A2').value = `Exported at: ${toManilaString(new Date())} (Asia/Manila)`;
 
     const filterParts: string[] = [`Department: ${deptLabel}`];
@@ -286,11 +320,13 @@ export class AuditLogService {
     if (query.action) filterParts.push(`Action: ${query.action}`);
     if (query.from) filterParts.push(`From: ${query.from}`);
     if (query.to) filterParts.push(`To: ${query.to}`);
-    sheet.mergeCells('A3:H3');
+    sheet.mergeCells('A3:O3');
     sheet.getCell('A3').value = `Filters: ${filterParts.join(', ')}`;
 
     const headerRow = sheet.addRow([
-      'When (Asia/Manila)', 'Person', 'Changed by', 'Module', 'Action', 'Department', 'Changes',
+      'When (Asia/Manila)', 'Person', 'Changed by', 'Module', 'Action', 'Department',
+      'Work Date', 'Hours', 'Work Type', 'Description', 'Project', 'Location', 'OT', 'ND',
+      'Notes',
     ]);
     headerRow.font = { bold: true };
     sheet.columns = [
@@ -300,21 +336,38 @@ export class AuditLogService {
       { key: 'module', width: 18 },
       { key: 'action', width: 50 },
       { key: 'department', width: 20 },
-      { key: 'changes', width: 60 },
+      { key: 'workDate', width: 14 },
+      { key: 'hours', width: 10 },
+      { key: 'workType', width: 14 },
+      { key: 'description', width: 42 },
+      { key: 'project', width: 32 },
+      { key: 'location', width: 16 },
+      { key: 'ot', width: 8 },
+      { key: 'nd', width: 8 },
+      { key: 'notes', width: 40 },
     ];
 
     for (const row of enriched) {
       const person = row.employee ? (row.employee.name || row.employee.email) : '';
       const changedBy = row.actor ? (row.actor.user.name || row.actor.user.email) : 'System';
-      sheet.addRow([
+      const dataRow = sheet.addRow([
         toManilaString(row.createdAt),
         person,
         changedBy,
         row.module,
         row.description,
         (row.departments ?? []).map((d) => d.name).join(', '),
-        formatChanges(row.changes),
+        extractEntryField(row.changes, 'work_date'),
+        extractEntryField(row.changes, 'hours'),
+        extractEntryField(row.changes, 'work_type'),
+        extractEntryField(row.changes, 'description'),
+        extractEntryField(row.changes, 'project'),
+        extractEntryField(row.changes, 'location'),
+        extractBoolField(row.changes, 'overtime'),
+        extractBoolField(row.changes, 'night_diff'),
+        formatNonEntryChanges(row.changes),
       ]);
+      dataRow.getCell(10).alignment = { wrapText: true, vertical: 'top' };
     }
 
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());

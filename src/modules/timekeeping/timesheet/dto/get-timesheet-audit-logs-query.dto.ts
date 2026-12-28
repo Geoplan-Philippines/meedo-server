@@ -18,4 +18,9 @@ export class GetTimesheetAuditLogsQueryDTO extends PaginationQueryDTO {
   @IsOptional()
   @IsDateString()
   periodEnd?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Filter to a single timesheet entry; allows non-admin access.' })
+  @IsOptional()
+  @IsUUID()
+  entryId?: string;
 }

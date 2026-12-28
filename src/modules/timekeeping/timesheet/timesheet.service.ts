@@ -188,7 +188,7 @@ export class TimesheetService {
         isOvertime: dto.isOvertime ?? false, isNightDifferential: dto.isNightDifferential ?? false,
         status: TimesheetEntryStatus.DRAFT,
       }, include: TIMESHEET_ENTRY_INCLUDE });
-      await tx.auditLog.create({ data: { organizationId, module: AuditModule.TIMESHEET, action: AuditAction.ENTRY_CREATED, description: 'Timesheet entry created', actorMemberId: member.id, employeeId: userId!, entityType: 'timesheet_entry', entityId: entry.id } });
+      await tx.auditLog.create({ data: { organizationId, module: AuditModule.TIMESHEET, action: AuditAction.ENTRY_CREATED, description: 'Timesheet entry created', actorMemberId: member.id, employeeId: userId!, entityType: 'timesheet_entry', entityId: entry.id, changes: entrySnapshot(entry) as Prisma.InputJsonValue } });
       return entry;
     });
   }
@@ -219,7 +219,7 @@ export class TimesheetService {
         ...(dto.isNightDifferential !== undefined ? { isNightDifferential: dto.isNightDifferential } : {}),
         ...(existing.status === TimesheetEntryStatus.REJECTED ? { status: TimesheetEntryStatus.DRAFT, rejectedAt: null, rejectedByMemberId: null, rejectionReason: null } : {}),
       }, include: TIMESHEET_ENTRY_INCLUDE });
-      await tx.auditLog.create({ data: { organizationId, module: AuditModule.TIMESHEET, action: AuditAction.ENTRY_UPDATED, description: 'Timesheet entry updated', actorMemberId: member.id, employeeId: existing.userId, entityType: 'timesheet_entry', entityId: entry.id } });
+      await tx.auditLog.create({ data: { organizationId, module: AuditModule.TIMESHEET, action: AuditAction.ENTRY_UPDATED, description: 'Timesheet entry updated', actorMemberId: member.id, employeeId: existing.userId, entityType: 'timesheet_entry', entityId: entry.id, changes: entryDiff(existing, entry) as Prisma.InputJsonValue } });
       return entry;
     });
     if (admin && existing.userId !== userId && existing.status === TimesheetEntryStatus.SUBMITTED) await this.notifyTimesheet(NOTIFICATION_TYPES.timesheetEditedByAdmin, [updated], organizationId, userId!);
@@ -249,6 +249,7 @@ export class TimesheetService {
           employeeId: userId!,
           entityType: 'timesheet_entry',
           entityId: existing.id,
+          changes: entrySnapshot(existing) as Prisma.InputJsonValue,
         },
       });
 
@@ -298,6 +299,7 @@ export class TimesheetService {
           employeeId: userId!,
           entityType: 'timesheet_entry',
           entityId: entry.id,
+          changes: entrySnapshot(entry) as Prisma.InputJsonValue,
         })),
       });
 
@@ -445,6 +447,7 @@ export class TimesheetService {
           employeeId: entry.userId,
           entityType: 'timesheet_entry',
           entityId: entry.id,
+          changes: entrySnapshot(entry) as Prisma.InputJsonValue,
         })),
       });
 
@@ -509,7 +512,7 @@ export class TimesheetService {
           employeeId: entry.userId,
           entityType: 'timesheet_entry',
           entityId: entry.id,
-          changes: { reason: { from: null, to: reason } } as Prisma.InputJsonValue,
+          changes: { ...entrySnapshot(entry), reason: { from: null, to: reason } } as Prisma.InputJsonValue,
         })),
       });
 
@@ -563,6 +566,20 @@ export class TimesheetService {
 
     const workingForByDay = await this.loadWorkingForByDay(entries, start, end);
 
+    const entryIds = entries.map((e) => e.id);
+    const activityLogs = entryIds.length > 0
+      ? await this.prisma.auditLog.findMany({
+          where: {
+            organizationId,
+            module: AuditModule.TIMESHEET,
+            entityType: 'timesheet_entry',
+            entityId: { in: entryIds },
+          },
+          include: TIMESHEET_AUDIT_LOG_INCLUDE,
+          orderBy: [{ employee: { name: 'asc' } }, { createdAt: 'asc' }],
+        })
+      : [];
+
     const workbook = buildTimesheetWorkbook({
       entries,
       workingForByDay,
@@ -574,6 +591,7 @@ export class TimesheetService {
       exportedBy: exporter?.name || exporter?.email || member.id,
       exportedAt: new Date(),
       isLocked: lock?.isLocked ?? false,
+      activityLogs,
     });
 
     await this.prisma.auditLog.create({
@@ -805,16 +823,22 @@ export class TimesheetService {
     query: GetTimesheetAuditLogsQueryDTO,
   ): Promise<PaginatedResponse<TimesheetAuditLogWithRelations>> {
     const member = await this.resolveMember(organizationId, userId);
-    this.ensureAdminMember(member.role);
+    const isAdmin = isOrgAdminRole(member.role);
+
+    if (!isAdmin && !query.entryId) {
+      throw new ForbiddenException('Only organization admins and owners can view the full timesheet audit log.');
+    }
 
     const { page, limit } = query;
     const where: Prisma.AuditLogWhereInput = {
       organizationId,
       module: AuditModule.TIMESHEET,
-      ...(query.employeeId ? { employeeId: query.employeeId } : {}),
+      ...(isAdmin && query.employeeId ? { employeeId: query.employeeId } : {}),
+      ...(!isAdmin ? { employeeId: userId } : {}),
+      ...(query.entryId ? { entityId: query.entryId, entityType: 'timesheet_entry' } : {}),
     };
 
-    if (query.periodStart || query.periodEnd) {
+    if (isAdmin && (query.periodStart || query.periodEnd)) {
       if (!query.periodStart || !query.periodEnd) {
         throw new BadRequestException('Enter both a start date and an end date to filter the audit log.');
       }
@@ -1212,6 +1236,48 @@ export class TimesheetService {
   }
 }
 
+interface EntryForSnapshot {
+  workDate: Date;
+  hours: number;
+  workType: string;
+  description: string | null;
+  task: string | null;
+  project: { workOrderNumber: string | null; displayName: string | null; quoteSubject: string | null; customerName: string | null; client: { displayName: string | null } | null } | null;
+  location: string | null;
+  isOvertime: boolean;
+  isNightDifferential: boolean;
+}
+
+function entryProjectLabel(entry: EntryForSnapshot): string | null {
+  const p = entry.project;
+  if (!p) return null;
+  const name = p.displayName || p.quoteSubject || p.customerName || p.client?.displayName || null;
+  return p.workOrderNumber ? `${p.workOrderNumber}${name ? ` — ${name}` : ''}` : name;
+}
+
+function entrySnapshot(entry: EntryForSnapshot): Record<string, unknown> {
+  return {
+    work_date: entry.workDate.toISOString().slice(0, 10),
+    hours: entry.hours,
+    work_type: entry.workType,
+    description: entry.description ?? entry.task ?? null,
+    project: entryProjectLabel(entry),
+    location: entry.location ?? null,
+    overtime: entry.isOvertime,
+    night_diff: entry.isNightDifferential,
+  };
+}
+
+function entryDiff(before: EntryForSnapshot, after: EntryForSnapshot): Record<string, { from: unknown; to: unknown }> {
+  const a = entrySnapshot(before);
+  const b = entrySnapshot(after);
+  const diff: Record<string, { from: unknown; to: unknown }> = {};
+  for (const key of Object.keys(a)) {
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) diff[key] = { from: a[key], to: b[key] };
+  }
+  return diff;
+}
+
 function parseEntryWorkDate(value: string): Date {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Enter the work date as YYYY-MM-DD.');
   const date = parseDateOnly(value);
@@ -1414,6 +1480,7 @@ function buildTimesheetWorkbook(options: {
   exportedBy: string;
   exportedAt: Date;
   isLocked: boolean;
+  activityLogs?: TimesheetAuditLogWithRelations[];
 }): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Meedo';
@@ -1431,6 +1498,9 @@ function buildTimesheetWorkbook(options: {
   addSummarySheet(workbook, options, summary);
   addDetailsSheet(workbook, options.entries, options.organizationId, options.workingForByDay);
   addProjectTotalsSheet(workbook, options.entries);
+  if (options.activityLogs && options.activityLogs.length > 0) {
+    addActivitySheet(workbook, options.activityLogs, options.entries);
+  }
 
   return workbook;
 }
@@ -1663,6 +1733,65 @@ function addProjectTotalsSheet(workbook: ExcelJS.Workbook, entries: TimesheetSum
   totalRow.getCell(3).numFmt = '0.00';
 
   sheet.columns = [{ width: 34 }, { width: 20 }, { width: 14 }];
+}
+
+function formatTimestampPHT(date: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Manila',
+    month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit',
+  }).format(date);
+}
+
+function addActivitySheet(
+  workbook: ExcelJS.Workbook,
+  auditLogs: TimesheetAuditLogWithRelations[],
+  entries: TimesheetSummaryEntry[],
+): void {
+  const entryById = new Map(entries.map((e) => [e.id, e]));
+  const sheet = workbook.addWorksheet('Activity Log', { views: [{ state: 'frozen', ySplit: 2 }] });
+
+  sheet.mergeCells('A1:G1');
+  sheet.getCell('A1').value = 'Activity Log';
+  sheet.getCell('A1').font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
+  sheet.getCell('A1').fill = solidFill('1F4E78');
+  sheet.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
+  sheet.getRow(1).height = 24;
+
+  const headers = ['When (PHT)', 'Employee', 'Work Date', 'Project', 'Action', 'Performed By', 'Description'];
+  sheet.getRow(2).values = headers;
+  styleHeaderRow(sheet.getRow(2));
+
+  auditLogs.forEach((log, index) => {
+    const entry = log.entityId ? entryById.get(log.entityId) : undefined;
+    const row = sheet.getRow(index + 3);
+    row.values = [
+      formatTimestampPHT(log.createdAt),
+      log.employee?.name || log.employee?.email || '—',
+      entry ? toDateInputValue(entry.workDate) : '—',
+      entry?.project?.customerName || entry?.project?.client?.customerName || '—',
+      log.action,
+      log.actor?.user.name || log.actor?.user.email || 'System',
+      log.description,
+    ];
+  });
+
+  if (auditLogs.length > 0) {
+    sheet.autoFilter = {
+      from: { row: 2, column: 1 },
+      to: { row: auditLogs.length + 2, column: headers.length },
+    };
+  }
+
+  sheet.columns = [
+    { width: 24 },
+    { width: 24 },
+    { width: 14 },
+    { width: 28 },
+    { width: 20 },
+    { width: 24 },
+    { width: 42 },
+  ];
 }
 
 function styleHeaderRow(row: ExcelJS.Row): void {
