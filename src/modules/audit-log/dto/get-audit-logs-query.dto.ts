@@ -1,8 +1,11 @@
-import { IsOptional, IsString, IsNotEmpty, IsDateString, IsInt, Min, Max, IsEnum } from 'class-validator';
+import { IsOptional, IsString, IsDateString, IsInt, Min, Max, IsEnum } from 'class-validator';
 import { Type } from 'class-transformer';
-import { AuditModule } from '@prisma/client';
+import { AuditAction, AuditModule } from '@prisma/client';
 
-const AUDIT_LOG_MODULES = ['ATTENDANCE', 'TIMESHEET', 'DEPLOYMENTS'] as const;
+const AUDIT_LOG_MODULES = [
+  'ATTENDANCE', 'TIMESHEET', 'DEPLOYMENTS',
+  'TICKETS', 'USERS_AND_ROLES', 'SETTINGS', 'CLIENTS_AND_PROJECTS',
+] as const;
 
 export class GetAuditLogsQueryDTO {
   @IsOptional()
@@ -22,10 +25,14 @@ export class GetAuditLogsQueryDTO {
   @IsEnum(AUDIT_LOG_MODULES)
   module?: (typeof AUDIT_LOG_MODULES)[number];
 
-  /** Required. A team UUID or the special value 'NO_DEPARTMENT'. */
-  @IsNotEmpty()
+  @IsOptional()
+  @IsEnum(AuditAction)
+  action?: AuditAction;
+
+  /** Optional. A team UUID or 'NO_DEPARTMENT'. When omitted, all org entries are returned. */
+  @IsOptional()
   @IsString()
-  teamId!: string;
+  teamId?: string;
 
   @IsOptional()
   @IsString()

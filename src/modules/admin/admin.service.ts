@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { Prisma } from '@prisma/client';
+import { AuditAction, AuditModule } from '@prisma/client';
 import { fromNodeHeaders } from "better-auth/node";
 
 import { auth } from '../../core/auth/auth';
@@ -67,6 +68,8 @@ export class AdminService {
       prisma.user.findUnique({ where: { id: inviterId }, select: { name: true } }),
       prisma.organization.findUnique({ where: { id: organizationId }, select: { name: true } }),
     ]);
+
+    await this.logUsersAndRoles(organizationId, inviterId, AuditAction.INVITE_SENT, `Invite sent to ${dto.email} (${dto.role ?? 'member'})`);
 
     if (!env.CLIENT_URL) {
       return {
@@ -144,10 +147,10 @@ export class AdminService {
     });
   }
 
-  async cancelInvitation(invitationId: string, organizationId: string) {
+  async cancelInvitation(invitationId: string, organizationId: string, actorUserId?: string) {
     const invitation = await prisma.invitation.findFirst({
       where: { id: invitationId, organizationId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, email: true },
     });
 
     if (!invitation) throw new NotFoundException('Invitation not found');
@@ -157,6 +160,10 @@ export class AdminService {
       where: { id: invitationId },
       data: { status: 'canceled' },
     });
+
+    if (actorUserId) {
+      await this.logUsersAndRoles(organizationId, actorUserId, AuditAction.INVITE_REVOKED, `Invite revoked for ${invitation.email}`);
+    }
   }
 
   async getInvitationDetails(invitationId: string) {
@@ -436,6 +443,8 @@ export class AdminService {
         : {}),
     };
 
+    const prevRole = member.role;
+
     await prisma.$transaction(async (transaction) => {
       if (Object.keys(userData).length > 0) {
         await transaction.user.update({
@@ -503,6 +512,13 @@ export class AdminService {
         });
       }
     });
+
+    if (dto.role && dto.role !== prevRole) {
+      await this.logUsersAndRoles(organizationId, callerId, AuditAction.ROLE_CHANGED, `Role changed: ${prevRole} → ${dto.role}`, {
+        changes: { role: { from: prevRole, to: dto.role } },
+        entityId: member.userId,
+      });
+    }
 
     return this.getMember(memberId, organizationId);
   }
@@ -573,5 +589,30 @@ export class AdminService {
 
   private normalizeOptionalValue(value: string | null | undefined): string | null {
     return value?.trim() || null;
+  }
+
+  private async logUsersAndRoles(
+    organizationId: string,
+    actorUserId: string,
+    action: AuditAction,
+    description: string,
+    extra?: { changes?: Record<string, unknown>; entityId?: string },
+  ): Promise<void> {
+    const actor = await prisma.member.findUnique({
+      where: { organizationId_userId: { organizationId, userId: actorUserId } },
+      select: { id: true },
+    });
+    await prisma.auditLog.create({
+      data: {
+        organizationId,
+        module: AuditModule.USERS_AND_ROLES,
+        action,
+        description,
+        actorMemberId: actor?.id ?? null,
+        entityType: extra?.entityId ? 'user' : null,
+        entityId: extra?.entityId ?? null,
+        changes: extra?.changes ? (extra.changes as any) : undefined,
+      },
+    });
   }
 }

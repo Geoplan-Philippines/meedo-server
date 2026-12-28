@@ -65,7 +65,7 @@ export class AdminController {
     @Param('invitationId') invitationId: string,
     @Session() session: UserSession,
   ) {
-    return this.adminService.cancelInvitation(invitationId, this.getActiveOrganizationId(session));
+    return this.adminService.cancelInvitation(invitationId, this.getActiveOrganizationId(session), this.getUserId(session));
   }
 
   @Public()

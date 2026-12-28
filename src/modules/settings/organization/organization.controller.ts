@@ -13,6 +13,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { OrgRoles, Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
 
+import { CurrentOrganizationId } from '../../../common/decorators/current-organization-id.decorator';
+import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { getActiveOrganizationId } from '../../../common/utils/active-organization';
 import { UpdateOrganizationDTO } from './dto/update-organization.dto';
 import { OrganizationSettingsService } from './organization.service';
@@ -33,9 +35,10 @@ export class OrganizationSettingsController {
   @OrgRoles(['owner', 'admin'])
   updateOrganization(
     @Body() body: UpdateOrganizationDTO,
-    @Session() session: UserSession,
+    @CurrentOrganizationId() organizationId: string,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.orgService.updateOrganization(getActiveOrganizationId(session), body);
+    return this.orgService.updateOrganization(organizationId, body, userId);
   }
 
   @Post('logo')

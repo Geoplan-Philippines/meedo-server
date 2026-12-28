@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import { Prisma, TicketCategory } from "@prisma/client";
+import { AuditAction, AuditModule, Prisma, TicketCategory } from "@prisma/client";
 
 import { PaginatedResponse } from "../../../../common/responses/paginated-api.response";
 import { containsInsensitive, pageArgs, termSearchWhere, toPage } from "../../../../common/utils/pagination.util";
@@ -10,6 +10,7 @@ import { NotificationEvents } from "../../../notifications/notification-events";
 import { CreateTicketCategoryDTO } from "../dto/create-ticket-category.dto";
 import { UpdateTicketCategoryDTO } from "../dto/update-ticket-category.dto";
 import { resolveAdminActor } from "../../../../common/utils/org-admin";
+import { AuditLogLogger } from "../../../audit-log/audit-log.logger";
 
 /** Socket events every open tab in the organization receives after a category write commits. */
 export const TICKET_CATEGORY_EVENTS = {
@@ -25,6 +26,7 @@ export class TicketCategoriesService {
   constructor(
     private prisma: PrismaService,
     private events: NotificationEvents,
+    private auditLogger: AuditLogLogger,
   ) {}
 
   async createTicketCategory(
@@ -32,7 +34,7 @@ export class TicketCategoriesService {
     organizationId: string,
     userId?: string,
   ): Promise<TicketCategory> {
-    await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
     const titlePrefix = createTicketCategoryDTO.titlePrefix ?? null;
     await this.assertUnique(organizationId, { name: createTicketCategoryDTO.name, titlePrefix });
     const category = await this.withConflictMessages(organizationId, { name: createTicketCategoryDTO.name, titlePrefix }, () =>
@@ -50,6 +52,10 @@ export class TicketCategoriesService {
       }),
     );
     this.events.emitToOrganization(organizationId, TICKET_CATEGORY_EVENTS.created, category);
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_CATEGORY_CHANGED,
+      description: `Ticket category created: ${category.name}`, actorMemberId, entityType: 'ticket_category', entityId: category.id,
+    });
     return category;
   }
 
@@ -81,7 +87,7 @@ export class TicketCategoriesService {
     organizationId: string,
     userId?: string,
   ): Promise<TicketCategory> {
-    await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
     await this.ensureExists(id, organizationId);
     await this.assertUnique(organizationId, data, id);
     const category = await this.withConflictMessages(organizationId, data, () =>
@@ -91,6 +97,10 @@ export class TicketCategoriesService {
       }),
     );
     this.events.emitToOrganization(organizationId, TICKET_CATEGORY_EVENTS.updated, category);
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_CATEGORY_CHANGED,
+      description: `Ticket category updated: ${category.name}`, actorMemberId, entityType: 'ticket_category', entityId: id,
+    });
     return category;
   }
 
@@ -99,12 +109,16 @@ export class TicketCategoriesService {
     organizationId: string,
     userId?: string,
   ): Promise<TicketCategory> {
-    await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, userId, ADMIN_ONLY_MESSAGE);
     await this.ensureExists(id, organizationId);
     const category = await this.prisma.ticketCategory.delete({
       where: { id },
     });
     this.events.emitToOrganization(organizationId, TICKET_CATEGORY_EVENTS.deleted, { id: category.id });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_CATEGORY_CHANGED,
+      description: `Ticket category deleted: ${category.name}`, actorMemberId, entityType: 'ticket_category', entityId: id,
+    });
     return category;
   }
 

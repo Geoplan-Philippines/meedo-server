@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { AuditAction, AuditModule, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../core/database/prisma.service';
 import { resolveAdminActor } from '../../../common/utils/org-admin';
@@ -15,6 +15,7 @@ import { GetTeamsQueryDTO } from './dto/get-teams-query.dto';
 import { UpdateTeamMemberDTO } from './dto/update-team-member.dto';
 import { UpdateTeamDTO } from './dto/update-team.dto';
 import { TeamParentChangeDTO } from './dto/update-team-hierarchy.dto';
+import { AuditLogLogger } from '../../audit-log/audit-log.logger';
 
 /** Team member shape returned to the client. It includes the link row and the linked user. */
 const TEAM_MEMBER_SELECT = {
@@ -92,7 +93,10 @@ function reportsToItself(teamId: string, parentById: ReadonlyMap<string, string 
 
 @Injectable()
 export class TeamsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private auditLogger: AuditLogLogger,
+  ) {}
 
   /** One page of the organization's teams with member counts; `mine` keeps the caller's own teams. */
   async listTeams(query: GetTeamsQueryDTO, organizationId: string, userId?: string): Promise<PaginatedResponse<TeamListRow>> {
@@ -122,7 +126,7 @@ export class TeamsService {
     organizationId: string,
     actorUserId: string | undefined,
   ): Promise<TeamListRow> {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_UPDATE_ADMIN_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_UPDATE_ADMIN_MESSAGE);
     await this.assertTeamInOrg(teamId, organizationId);
 
     const trimmedName = dto.name !== undefined ? dto.name.trim() : undefined;
@@ -147,6 +151,10 @@ export class TeamsService {
         where: { id: teamId },
         data,
         select: TEAM_LIST_SELECT,
+      });
+      await this.auditLogger.log({
+        organizationId, module: AuditModule.SETTINGS, action: AuditAction.DEPARTMENT_CHANGED,
+        description: `Department updated: ${updated.name}`, actorMemberId, entityType: 'team', entityId: teamId,
       });
       return toTeamListRow(updated);
     } catch (error) {
@@ -239,15 +247,21 @@ export class TeamsService {
    * so this endpoint never removes or overwrites data.
    */
   async addTeamMember(teamId: string, userId: string, organizationId: string, actorUserId: string | undefined) {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
     await this.assertTeamInOrg(teamId, organizationId);
     await this.assertOrgMember(userId, organizationId);
-    return this.prisma.teamMember.upsert({
+    const result = await this.prisma.teamMember.upsert({
       where: { teamId_userId: { teamId, userId } },
       update: {},
       create: { teamId, userId },
       select: TEAM_MEMBER_SELECT,
     });
+    const team = await this.prisma.team.findUnique({ where: { id: teamId }, select: { name: true } });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.DEPARTMENT_CHANGED,
+      description: `Member added to department: ${team?.name ?? teamId}`, actorMemberId, entityType: 'team', entityId: teamId,
+    });
+    return result;
   }
 
   /** Update a team member's department lead flag. */
@@ -293,9 +307,14 @@ export class TeamsService {
    * untouched. Idempotent: removing a member who isn't on the team is a no-op.
    */
   async removeTeamMember(teamId: string, userId: string, organizationId: string, actorUserId: string | undefined) {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, TEAM_ADMIN_MESSAGE);
     await this.assertTeamInOrg(teamId, organizationId);
     await this.prisma.teamMember.deleteMany({ where: { teamId, userId } });
+    const team = await this.prisma.team.findUnique({ where: { id: teamId }, select: { name: true } });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.DEPARTMENT_CHANGED,
+      description: `Member removed from department: ${team?.name ?? teamId}`, actorMemberId, entityType: 'team', entityId: teamId,
+    });
     return { teamId, userId };
   }
 

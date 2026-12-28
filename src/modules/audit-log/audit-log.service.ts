@@ -9,7 +9,6 @@ import { GetAuditLogsQueryDTO } from './dto/get-audit-logs-query.dto';
 const EXPORT_ROW_CAP = 10_000;
 const MANILA_TZ = 'Asia/Manila';
 const NO_DEPARTMENT = 'NO_DEPARTMENT';
-const SCOPED_MODULES: AuditModule[] = [AuditModule.ATTENDANCE, AuditModule.TIMESHEET, AuditModule.DEPLOYMENTS];
 
 const AUDIT_LOG_INCLUDE = {
   actor: {
@@ -60,13 +59,11 @@ export class AuditLogService {
     return member;
   }
 
-  /** Base WHERE that always applies: org, module scope, date range. */
+  /** Base WHERE that always applies: org, optional module/action filters, date range. */
   private buildBaseWhere(organizationId: string, query: GetAuditLogsQueryDTO): Prisma.AuditLogWhereInput {
-    const where: Prisma.AuditLogWhereInput = {
-      organizationId,
-      module: { in: SCOPED_MODULES },
-    };
+    const where: Prisma.AuditLogWhereInput = { organizationId };
     if (query.module) where.module = query.module as AuditModule;
+    if (query.action) where.action = query.action;
     if (query.from || query.to) {
       where.createdAt = {
         ...(query.from ? { gte: new Date(query.from) } : {}),
@@ -182,15 +179,19 @@ export class AuditLogService {
   ): Promise<PaginatedResponse<AuditLogRow>> {
     await this.resolveMember(organizationId, userId);
 
-    if (!query.teamId) throw new BadRequestException('Department is required.');
-
-    const deptCond = await this.buildDeptCondition(organizationId, query.teamId);
-    if (deptCond === null) {
-      return { data: [], meta: buildPaginationMeta(0, query.page, query.limit) };
-    }
-
+    const base = this.buildBaseWhere(organizationId, query);
     const personCond = query.employeeId ? this.personCondition(query.employeeId) : null;
-    const where = this.combineWhere(this.buildBaseWhere(organizationId, query), deptCond, personCond);
+
+    let where: Prisma.AuditLogWhereInput;
+    if (query.teamId) {
+      const deptCond = await this.buildDeptCondition(organizationId, query.teamId);
+      if (deptCond === null) {
+        return { data: [], meta: buildPaginationMeta(0, query.page, query.limit) };
+      }
+      where = this.combineWhere(base, deptCond, personCond);
+    } else {
+      where = this.combineWhere(base, personCond);
+    }
 
     const { page, limit } = query;
     const [data, total] = await Promise.all([
@@ -215,15 +216,21 @@ export class AuditLogService {
   ): Promise<{ buffer: Buffer; filename: string; mimeType: string }> {
     await this.resolveMember(organizationId, userId);
 
-    if (!query.teamId) throw new BadRequestException('Department is required.');
+    // Ticket activity has its own per-ticket log; exclude it from the Excel export.
+    if (query.module === 'TICKETS') return this.emptyExport(organizationId);
 
-    const deptCond = await this.buildDeptCondition(organizationId, query.teamId);
-    if (deptCond === null) {
-      return this.emptyExport(organizationId);
-    }
-
+    const base = this.buildBaseWhere(organizationId, query);
+    if (!query.module) base.module = { not: AuditModule.TICKETS };
     const personCond = query.employeeId ? this.personCondition(query.employeeId) : null;
-    const where = this.combineWhere(this.buildBaseWhere(organizationId, query), deptCond, personCond);
+
+    let where: Prisma.AuditLogWhereInput;
+    if (query.teamId) {
+      const deptCond = await this.buildDeptCondition(organizationId, query.teamId);
+      if (deptCond === null) return this.emptyExport(organizationId);
+      where = this.combineWhere(base, deptCond, personCond);
+    } else {
+      where = this.combineWhere(base, personCond);
+    }
 
     const total = await this.prisma.auditLog.count({ where });
     if (total > EXPORT_ROW_CAP) {
@@ -245,12 +252,14 @@ export class AuditLogService {
     });
 
     // Resolve filter labels for the summary row
-    let deptLabel = NO_DEPARTMENT;
-    if (query.teamId !== NO_DEPARTMENT) {
+    let deptLabel: string;
+    if (!query.teamId) {
+      deptLabel = 'All departments';
+    } else if (query.teamId === NO_DEPARTMENT) {
+      deptLabel = 'No department';
+    } else {
       const team = await this.prisma.team.findUnique({ where: { id: query.teamId }, select: { name: true } });
       deptLabel = team?.name ?? query.teamId;
-    } else {
-      deptLabel = 'No department';
     }
     let personLabel: string | null = null;
     if (query.employeeId) {
@@ -274,6 +283,7 @@ export class AuditLogService {
     const filterParts: string[] = [`Department: ${deptLabel}`];
     if (personLabel) filterParts.push(`Person: ${personLabel}`);
     if (query.module) filterParts.push(`Module: ${query.module}`);
+    if (query.action) filterParts.push(`Action: ${query.action}`);
     if (query.from) filterParts.push(`From: ${query.from}`);
     if (query.to) filterParts.push(`To: ${query.to}`);
     sheet.mergeCells('A3:H3');

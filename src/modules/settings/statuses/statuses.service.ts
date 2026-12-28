@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, TicketStatus } from '@prisma/client';
+import { AuditAction, AuditModule, Prisma, TicketStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../core/database/prisma.service';
 import { LEGACY_STATUS_NAME_MAP, SYSTEM_STATUSES } from '../../../common/constants/statuses.constants';
@@ -15,6 +15,7 @@ import {
 import { CreateStatusDTO } from './dto/create-status.dto';
 import { GetStatusesQueryDTO } from './dto/get-statuses-query.dto';
 import { UpdateStatusDTO } from './dto/update-status.dto';
+import { AuditLogLogger } from '../../audit-log/audit-log.logger';
 
 /** Sort rank for custom statuses and unknown system names: after every canonical status. */
 const UNRANKED = 2147483647;
@@ -23,7 +24,10 @@ const STATUS_ADMIN_MESSAGE = 'Only organization owners and admins can manage tic
 
 @Injectable()
 export class StatusesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private auditLogger: AuditLogLogger,
+  ) {}
 
   async getStatusesByOrganization(query: GetStatusesQueryDTO, organizationId: string): Promise<PaginatedResponse<TicketStatus>> {
     // Self-heal: make sure the built-in system statuses exist for this org
@@ -74,18 +78,20 @@ export class StatusesService {
   }
 
   async createStatus(data: CreateStatusDTO, organizationId: string, actorUserId: string | undefined): Promise<TicketStatus> {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
-    return this.prisma.ticketStatus.create({
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
+    const status = await this.prisma.ticketStatus.create({
       data: {
         name: data.name,
         color: data.color,
-        // Omitted category falls back to the schema default (BACKLOG).
         category: data.category,
-        organization: {
-          connect: { id: organizationId },
-        },
+        organization: { connect: { id: organizationId } },
       },
     });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_STATUS_CHANGED,
+      description: `Ticket status created: ${data.name}`, actorMemberId, entityType: 'ticket_status', entityId: status.id,
+    });
+    return status;
   }
 
   async updateStatus(
@@ -94,30 +100,36 @@ export class StatusesService {
     organizationId: string,
     actorUserId: string | undefined,
   ): Promise<TicketStatus> {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     await this.assertNotSystem(id, organizationId);
-    return this.prisma.ticketStatus.update({
-      where: { id, organizationId },
-      data,
+    const status = await this.prisma.ticketStatus.update({ where: { id, organizationId }, data });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_STATUS_CHANGED,
+      description: `Ticket status updated: ${status.name}`, actorMemberId, entityType: 'ticket_status', entityId: id,
     });
+    return status;
   }
 
   async archiveStatus(id: string, organizationId: string, actorUserId: string | undefined): Promise<TicketStatus> {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     await this.assertNotSystem(id, organizationId);
-    return this.prisma.ticketStatus.update({
-      where: { id, organizationId },
-      data: { isArchived: true },
+    const status = await this.prisma.ticketStatus.update({ where: { id, organizationId }, data: { isArchived: true } });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_STATUS_CHANGED,
+      description: `Ticket status archived: ${status.name}`, actorMemberId, entityType: 'ticket_status', entityId: id,
     });
+    return status;
   }
 
   async restoreStatus(id: string, organizationId: string, actorUserId: string | undefined): Promise<TicketStatus> {
-    await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
+    const actorMemberId = await resolveAdminActor(this.prisma, organizationId, actorUserId, STATUS_ADMIN_MESSAGE);
     await this.assertNotSystem(id, organizationId);
-    return this.prisma.ticketStatus.update({
-      where: { id, organizationId },
-      data: { isArchived: false },
+    const status = await this.prisma.ticketStatus.update({ where: { id, organizationId }, data: { isArchived: false } });
+    await this.auditLogger.log({
+      organizationId, module: AuditModule.SETTINGS, action: AuditAction.TICKET_STATUS_CHANGED,
+      description: `Ticket status restored: ${status.name}`, actorMemberId, entityType: 'ticket_status', entityId: id,
     });
+    return status;
   }
 
   /** Standard and built-in statuses are locked. Reject any attempt to modify them. */

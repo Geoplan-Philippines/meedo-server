@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
-import { Prisma, TicketActivityType, TicketPriority, TicketSource, TicketStatusCategory } from '@prisma/client';
+import { AuditAction, AuditModule, Prisma, TicketActivityType, TicketPriority, TicketSource, TicketStatusCategory } from '@prisma/client';
+import { AuditLogLogger } from '../audit-log/audit-log.logger';
 
 import { PrismaService } from '../../core/database/prisma.service';
 import { PaginatedResponse, buildPaginationMeta } from 'src/common/responses/paginated-api.response';
@@ -59,6 +60,7 @@ export class TicketsService {
     private access: TicketDepartmentAccessService,
     private notifications: NotificationsService,
     private clientMail: TicketClientMailService,
+    private auditLogger: AuditLogLogger,
   ) {}
 
   async getAllTickets(
@@ -229,6 +231,16 @@ export class TicketsService {
         type: TicketActivityType.CREATED,
       });
 
+      await this.auditLogger.log({
+        organizationId,
+        module: AuditModule.TICKETS,
+        action: AuditAction.TICKET_CREATED,
+        description: `Ticket #${created.ticketNumber} created: ${created.title}`,
+        actorMemberId,
+        entityType: 'ticket',
+        entityId: created.id,
+      }, tx);
+
       return created;
     }));
 
@@ -262,8 +274,10 @@ export class TicketsService {
           projectId: true,
           clientId: true,
           source: true,
+          isArchived: true,
           ticketStatus: { select: { category: true } },
           title: true,
+          ticketNumber: true,
           categoryId: true,
           appliedTitlePrefix: true,
           category: { select: { titlePrefix: true } },
@@ -350,6 +364,7 @@ export class TicketsService {
       }
 
       await this.recordUpdateActivities(tx, id, actorMemberId, existing, data, assigneeIds);
+      await this.recordTicketAuditLogs(tx, id, organizationId, actorMemberId, existing, data, assigneeIds, currentAssigneeIds);
 
       return tx.tickets.findUniqueOrThrow({
         where: { id },
@@ -530,6 +545,68 @@ export class TicketsService {
           meta: { from: before, to: after },
         });
       }
+    }
+  }
+
+  private async recordTicketAuditLogs(
+    tx: Prisma.TransactionClient,
+    ticketId: string,
+    organizationId: string,
+    actorMemberId: string | null,
+    existing: {
+      ticketStatusId: string | null;
+      priority: TicketPriority;
+      assignees: { memberId: string }[];
+      title: string;
+      ticketNumber?: number;
+    },
+    data: UpdateTicketDTO,
+    assigneeIds: string[] | undefined,
+    currentAssigneeIds: Set<string>,
+  ): Promise<void> {
+    const base = {
+      organizationId,
+      module: AuditModule.TICKETS,
+      actorMemberId,
+      entityType: 'ticket',
+      entityId: ticketId,
+    };
+
+    if (data.ticketStatusId !== undefined && data.ticketStatusId !== existing.ticketStatusId) {
+      await this.auditLogger.log({
+        ...base,
+        action: AuditAction.STATUS_CHANGED,
+        description: `Ticket status changed`,
+        changes: { ticketStatusId: { from: existing.ticketStatusId, to: data.ticketStatusId } },
+      }, tx);
+    }
+
+    if (data.priority !== undefined && data.priority !== existing.priority) {
+      await this.auditLogger.log({
+        ...base,
+        action: AuditAction.PRIORITY_CHANGED,
+        description: `Ticket priority changed`,
+        changes: { priority: { from: existing.priority, to: data.priority } },
+      }, tx);
+    }
+
+    if (assigneeIds !== undefined) {
+      const before = [...new Set(existing.assignees.map((a) => a.memberId))].sort();
+      const after = [...new Set(assigneeIds)].sort();
+      if (before.join(',') !== after.join(',')) {
+        await this.auditLogger.log({
+          ...base,
+          action: AuditAction.ASSIGNEES_CHANGED,
+          description: `Ticket assignees changed`,
+          changes: { assignees: { from: before, to: after } },
+        }, tx);
+      }
+    }
+
+    const { ticketStatusId, priority, assigneeIds: _a, relatedTicketIds: _r, ...rest } = data;
+    const editedKeys = Object.keys(rest).filter((k) => rest[k as keyof typeof rest] !== undefined);
+    if (editedKeys.length > 0) {
+      await this.auditLogger.log({ ...base, action: AuditAction.TICKET_EDITED, description: `Ticket updated: ${existing.title}` }, tx);
     }
   }
 

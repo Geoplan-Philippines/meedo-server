@@ -18,9 +18,10 @@ import { PublicTrackingController } from './public/public-tracking.controller';
 import { PublicTrackingService } from './public/public-tracking.service';
 import { TicketTrackingLinksController } from './tracking-links/ticket-tracking-links.controller';
 import { TicketTrackingLinksService } from './tracking-links/ticket-tracking-links.service';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 
 @Module({
-  imports: [CloudinaryModule],
+  imports: [CloudinaryModule, AuditLogModule],
   controllers: [
     TicketsController,
     TicketCommentsController,
