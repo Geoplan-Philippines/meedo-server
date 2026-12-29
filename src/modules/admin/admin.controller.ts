@@ -127,6 +127,19 @@ export class AdminController {
     );
   }
 
+  @Patch('members/:memberId/deactivate')
+  @OrgRoles(['owner', 'admin'])
+  deactivateMember(
+    @Param('memberId') memberId: string,
+    @Session() session: UserSession,
+  ) {
+    return this.adminService.deactivateMember(
+      memberId,
+      this.getActiveOrganizationId(session),
+      this.getUserId(session),
+    );
+  }
+
   @Post('members/:memberId/photo')
   @OrgRoles(['owner', 'admin'])
   @UseInterceptors(FileInterceptor('file'))

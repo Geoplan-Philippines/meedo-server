@@ -37,8 +37,9 @@ export class GetTicketFacetsQueryDTO {
   projectId?: string;
 
   @IsOptional()
-  @IsUUID()
-  assigneeId?: string;
+  @Transform(toStringArray)
+  @IsUUID('4', { each: true })
+  assigneeId?: string[];
 
   /** INTERNAL (staff only) or EXTERNAL (requested by a client). Both when absent. */
   @IsOptional()

@@ -523,6 +523,40 @@ export class AdminService {
     return this.getMember(memberId, organizationId);
   }
 
+  async deactivateMember(memberId: string, organizationId: string, callerId: string) {
+    const member = await prisma.member.findFirst({
+      where: { id: memberId, organizationId },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        user: { select: { name: true } },
+      },
+    });
+
+    if (!member) throw new NotFoundException('Organization member not found');
+    if (member.role === 'owner') throw new ForbiddenException('The owner cannot be deactivated.');
+    if (member.userId === callerId) throw new ForbiddenException('You cannot deactivate your own account.');
+
+    await prisma.$transaction(async (tx) => {
+      await tx.teamMember.deleteMany({
+        where: { userId: member.userId, team: { organizationId } },
+      });
+      await tx.member.delete({ where: { id: memberId } });
+      await tx.session.deleteMany({
+        where: { userId: member.userId, activeOrganizationId: organizationId },
+      });
+    });
+
+    await this.logUsersAndRoles(
+      organizationId,
+      callerId,
+      AuditAction.USER_DEACTIVATED,
+      `Account deactivated: ${member.user.name ?? member.userId}`,
+      { entityId: member.userId },
+    );
+  }
+
   async uploadMemberPhoto(
     memberId: string,
     file: Express.Multer.File,

@@ -32,6 +32,7 @@ import {
   prefixedTicketTitle,
   titleForNewTicket,
 } from './utils/ticket-creation';
+import { extractMentionIds } from './utils/ticket-mentions';
 import { activeTrackingUrl, generatePublicToken } from './external/client-links';
 import { TicketClientMailService } from './external/ticket-client-mail.service';
 import {
@@ -246,6 +247,12 @@ export class TicketsService {
 
     await this.notify(ticket.id, organizationId, userId, NOTIFICATION_TYPES.ticketAssigned, uniqueAssigneeIds);
     if (requester && data.sendTrackingEmail !== false) await this.clientMail.sendTicketReceived(ticket.id);
+    const mentionIds = extractMentionIds(data.description);
+    if (mentionIds.length) {
+      const mentionUserIds = await this.resolveMentionUserIds(mentionIds, organizationId);
+      const descriptionPreview = (data.description ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      await this.notifications.ticketMention(ticket.id, organizationId, userId, mentionUserIds, descriptionPreview);
+    }
     return this.toResponses([ticket], await this.loadSlaPolicies(organizationId))[0];
   }
 
@@ -258,6 +265,7 @@ export class TicketsService {
     let newAssigneeIds: string[] = [];
     let statusChanged = false;
     let becameCompleted = false;
+    let existingDescription: string | null = null;
     const updated = await this.prisma.$transaction(async (tx) => {
       const scope = await this.access.resolve(organizationId, userId, tx);
       const existing = await tx.tickets.findFirst({
@@ -282,11 +290,13 @@ export class TicketsService {
           appliedTitlePrefix: true,
           category: { select: { titlePrefix: true } },
           assignees: { select: { memberId: true } },
+          description: true,
         },
       });
       if (!existing) {
         throw new NotFoundException('Ticket not found in this organization.');
       }
+      existingDescription = existing.description;
       if (!scope.isAdmin) {
         if (existing.createdById !== scope.userId) throw new ForbiddenException('Members can edit only tickets they created.');
         if (data.projectId !== undefined) {
@@ -375,6 +385,15 @@ export class TicketsService {
     if (newAssigneeIds.length) await this.notify(id, organizationId, userId, NOTIFICATION_TYPES.ticketAssigned, newAssigneeIds);
     if (statusChanged) await this.notify(id, organizationId, userId, NOTIFICATION_TYPES.ticketStatusChanged);
     if (becameCompleted && updated.source === TicketSource.EXTERNAL) await this.clientMail.sendTicketResolved(id);
+    if (data.description !== undefined) {
+      const oldIds = new Set(extractMentionIds(existingDescription));
+      const newMentionIds = extractMentionIds(data.description).filter(mid => !oldIds.has(mid));
+      if (newMentionIds.length) {
+        const mentionUserIds = await this.resolveMentionUserIds(newMentionIds, organizationId);
+        const descriptionPreview = data.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        await this.notifications.ticketMention(id, organizationId, userId, mentionUserIds, descriptionPreview);
+      }
+    }
     return this.toResponses([serializeTicketDetail(updated)], await this.loadSlaPolicies(organizationId))[0];
   }
 
@@ -400,6 +419,15 @@ export class TicketsService {
     const previous = [existing.appliedTitlePrefix, existing.category?.titlePrefix ?? null];
     const removable = prefix ? [...previous, ...(await organizationTitlePrefixes(tx, organizationId))] : previous;
     return { title: prefixedTicketTitle(title, prefix, removable), appliedTitlePrefix: prefix };
+  }
+
+  private async resolveMentionUserIds(memberIds: string[], organizationId: string): Promise<string[]> {
+    if (!memberIds.length) return [];
+    const members = await this.prisma.member.findMany({
+      where: { id: { in: memberIds }, organizationId },
+      select: { userId: true },
+    });
+    return members.map((m) => m.userId);
   }
 
   private async notify(...args: Parameters<NotificationsService['ticketEvent']>) {
@@ -707,7 +735,7 @@ export class TicketsService {
   private buildScopeWhere(scope: {
     teamId?: string[];
     categoryId?: string;
-    assigneeId?: string;
+    assigneeId?: string[];
     projectId?: string;
     source?: TicketSource;
   }): Prisma.TicketsWhereInput {
@@ -716,7 +744,7 @@ export class TicketsService {
       ...(scope.teamId?.length ? { teamId: { in: scope.teamId } } : {}),
       ...(scope.categoryId ? { categoryId: scope.categoryId } : {}),
       ...(scope.projectId ? { projectId: scope.projectId } : {}),
-      ...(scope.assigneeId ? { assignees: { some: { memberId: scope.assigneeId } } } : {}),
+      ...(scope.assigneeId?.length ? { assignees: { some: { memberId: { in: scope.assigneeId } } } } : {}),
     };
   }
 
